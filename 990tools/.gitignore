@@ -60,3 +60,5 @@ overnight_supervisor.pid
 # Local zip source backups
 US_zips.txt.gz.bak_*
 US_zips.header.txt
+# Local paths and API keys (copy from config.env.example)
+config.env

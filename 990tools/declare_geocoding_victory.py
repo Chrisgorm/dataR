@@ -19,6 +19,7 @@ Usage:
 
 from __future__ import annotations
 
+import paths
 import argparse
 import csv
 import gzip
@@ -40,8 +41,8 @@ from constants import (
 )
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_DB = "/Volumes/Data/final/irs990.duckdb"
-DEFAULT_FINAL_DIR = "/Volumes/Data/final"
+DEFAULT_DB = paths.DB_PATH
+DEFAULT_FINAL_DIR = paths.FINAL_DIR
 OVERNIGHT_STATE = ROOT / "geolocate_grok_overnight_state.json"
 
 

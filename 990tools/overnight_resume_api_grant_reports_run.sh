@@ -4,13 +4,14 @@
 # Assumes Grants ART already rebuilt if needed.
 set -uo pipefail
 cd "$(dirname "$0")"
+. ./env.sh
 ROOT="$(pwd)"
 TS=$(date +%Y%m%d_%H%M%S)
 LOG="${JOB_LOG:-$ROOT/logs/overnight_resume_api_grant_${TS}.log}"
 STATUS="$ROOT/overnight_pipeline_status.txt"
 PIDFILE="$ROOT/overnight_pipeline.pid"
-DB="/Volumes/Data/final/irs990.duckdb"
-FINAL="/Volumes/Data/final"
+DB="$IRS990_DB_PATH"
+FINAL="$IRS990_FINAL_DIR"
 
 if [[ -f "$ROOT/../.envrc" ]]; then
   set -a
@@ -53,7 +54,7 @@ log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$LOG"; }
 pending_api_count() {
   python3 - <<'PY' 2>>"$LOG" || echo "?"
 import duckdb, os
-con = duckdb.connect(os.environ.get("DB","/Volumes/Data/final/irs990.duckdb"),
+con = duckdb.connect(os.environ["IRS990_DB_PATH"],
                      read_only=True, config={"memory_limit":"3GB","threads":"1"})
 print(con.execute("SELECT COUNT(*) FROM Geocoding WHERE geocoding_status='pending_api'").fetchone()[0])
 con.close()

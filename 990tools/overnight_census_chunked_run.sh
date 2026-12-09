@@ -4,13 +4,14 @@
 # 2500 max-files still OOMed on consumer save (1-row bulk_update storm); default 500.
 set -uo pipefail
 cd "$(dirname "$0")"
+. ./env.sh
 ROOT="$(pwd)"
 TS=$(date +%Y%m%d_%H%M%S)
 LOG="${JOB_LOG:-$ROOT/logs/overnight_census_chunked_${TS}.log}"
 STATUS="$ROOT/overnight_geolocate_status.txt"
 PIDFILE="$ROOT/overnight_geolocate.pid"
-DB="/Volumes/Data/final/irs990.duckdb"
-FINAL="/Volumes/Data/final"
+DB="$IRS990_DB_PATH"
+FINAL="$IRS990_FINAL_DIR"
 # 8GB fills during Geocoding+Addresses writes on this DB; 12GB still leaves headroom on 16GB host
 export DUCKDB_MEMORY_LIMIT="${DUCKDB_MEMORY_LIMIT:-12GB}"
 export GEOCODE_SKIP_OWNER_COLOCATORS="${GEOCODE_SKIP_OWNER_COLOCATORS:-1}"
@@ -39,7 +40,7 @@ log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$LOG"; }
 pending_count() {
   python3 - <<'PY'
 import duckdb, os
-con=duckdb.connect(os.environ.get("DB","/Volumes/Data/final/irs990.duckdb"),
+con=duckdb.connect(os.environ["IRS990_DB_PATH"],
                    read_only=True,
                    config={"memory_limit":"4GB","threads":"1"})
 print(con.execute("SELECT COUNT(*) FROM Geocoding WHERE geocoding_status='pending'").fetchone()[0])

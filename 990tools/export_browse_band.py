@@ -14,6 +14,7 @@ Does not write recipient_ein.
 from __future__ import annotations
 
 import argparse
+import paths
 import json
 import shutil
 import zipfile
@@ -24,7 +25,7 @@ import duckdb
 
 from dot_reporting.grant_suppress import is_suppressed_sql, subsidy_graph_key
 
-DEFAULT_DB = Path(__file__).resolve().parent / "irs990.duckdb"
+DEFAULT_DB = Path(paths.DB_PATH)
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_T = 10_000_000
 CHUNK = 10_000

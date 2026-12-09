@@ -9,13 +9,14 @@
 # Status: overnight_pipeline_status.txt  Log: logs/overnight_api_grant_reports_*.log
 set -uo pipefail
 cd "$(dirname "$0")"
+. ./env.sh
 ROOT="$(pwd)"
 TS=$(date +%Y%m%d_%H%M%S)
 LOG="${JOB_LOG:-$ROOT/logs/overnight_api_grant_reports_${TS}.log}"
 STATUS="$ROOT/overnight_pipeline_status.txt"
 PIDFILE="$ROOT/overnight_pipeline.pid"
-DB="/Volumes/Data/final/irs990.duckdb"
-FINAL="/Volumes/Data/final"
+DB="$IRS990_DB_PATH"
+FINAL="$IRS990_FINAL_DIR"
 
 # Keys from direnv / parent env if present
 if [[ -f "$ROOT/../.envrc" ]]; then
@@ -57,7 +58,7 @@ status_counts() {
   python3 - <<'PY' 2>>"$LOG" || echo "counts=error"
 import duckdb, os
 con = duckdb.connect(
-    os.environ.get("DB", "/Volumes/Data/final/irs990.duckdb"),
+    os.environ["IRS990_DB_PATH"],
     read_only=True,
     config={"memory_limit": "4GB", "threads": "1"},
 )
@@ -128,11 +129,12 @@ fi
 # Optional: re-export remaining pending_api for offline mining
 set +e
 python3 -u - <<'PY' >>"$LOG" 2>&1
+import os
 from database_operations import DatabaseOperations
 from geocoding_api_processor import GeocodingAPIProcessor
 from config import global_config
-global_config.final_dir = "/Volumes/Data/final"
-db = DatabaseOperations("/Volumes/Data/final/irs990.duckdb")
+global_config.final_dir = os.environ["IRS990_FINAL_DIR"]
+db = DatabaseOperations(os.environ["IRS990_DB_PATH"])
 n = GeocodingAPIProcessor(db).export_census_failures_for_patterns()
 print(f"re-exported pending_api failures: {n}", flush=True)
 db.close()

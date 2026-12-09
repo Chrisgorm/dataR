@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import os as _os, sys as _sys
+_sys.path.append(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # for paths.py
+import paths  # noqa: E402
 import math
 import re
 from pathlib import Path
@@ -634,7 +637,7 @@ if __name__ == "__main__":
         type=Path,
         default=Path(__file__).resolve().parent / "reports",
     )
-    ap.add_argument("--db-path", default=os.environ.get("IRS990_DB_PATH", "/Volumes/Data/final/irs990.duckdb"))
+    ap.add_argument("--db-path", default=paths.DB_PATH)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     reports = args.reports_dir.expanduser().resolve()

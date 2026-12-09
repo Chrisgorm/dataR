@@ -19,7 +19,7 @@ Spec: address_cluster_report.md
 
 Usage:
   python generate_address_reports.py
-  python generate_address_reports.py --db-path /Volumes/Data/final/irs990.duckdb.geolocate
+  python generate_address_reports.py --db-path ~/irs990_data/final/irs990.duckdb.geolocate
   python generate_address_reports.py --slice-by colocator --min-dot-carriers 50
   python generate_address_reports.py --slice-by colocator --lat-long   # LL: only (no PO boxes)
   python generate_address_reports.py --slice-by zipcode --max-clusters 50
@@ -28,6 +28,9 @@ Usage:
 
 from __future__ import annotations
 
+import os as _os, sys as _sys
+_sys.path.append(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # for paths.py
+import paths  # noqa: E402
 import argparse
 import json
 import os
@@ -41,8 +44,8 @@ from urllib.parse import quote_plus
 import duckdb
 from mako.template import Template
 
-DEFAULT_DB = "/Volumes/Data/final/irs990.duckdb.geolocate"
-DEFAULT_FINAL_DIR = "/Volumes/Data/final"
+DEFAULT_DB = paths.DB_PATH + ".geolocate"
+DEFAULT_FINAL_DIR = paths.FINAL_DIR
 SCRIPT_DIR = Path(__file__).resolve().parent
 
 # How clusters are defined. SQL expressions are relative to Addresses alias `a` where needed.

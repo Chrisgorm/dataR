@@ -4,14 +4,30 @@ A comprehensive Python module for processing IRS Form 990, 990EZ, and 990PF fili
 
 ## Quick Start
 
-The easiest way to run the complete pipeline:
-
 ```bash
 cd /path/to/990tools
-./doEverything.sh
+python3 -m pip install -r requirements.txt   # Python 3.13
+cp config.env.example config.env             # set IRS990_DATA_DIR and any API keys
+./run_pipeline.sh --list                     # the step order
+./run_pipeline.sh                            # every step, tax years 2017-2025
 ```
 
-This will process all IRS 990 data from 2017-2025 using the new unified processor.
+Useful variations:
+
+```bash
+./run_pipeline.sh --years 2024 2024 --max-files 2000   # small test run
+./run_pipeline.sh --from geolocate_prev --to export    # resume from a step
+./run_pipeline.sh --step xml                           # one step
+./run_pipeline.sh --website                            # also rebuild /browse data
+./run_pipeline.sh --dry-run                            # print the commands only
+```
+
+All data locations come from `paths.py` (Python) and `env.sh` (shell), which
+read `config.env` or `IRS990_*` environment variables and otherwise default to
+`~/irs990_data`. A full run needs several hundred GB free there. Steps whose API
+key is missing are skipped (`geolocate_grok`) or fall back (`photos`,
+`geolocate_api`). `doEverything.sh` still works and now calls
+`run_pipeline.sh --website`.
 
 ## Overview
 

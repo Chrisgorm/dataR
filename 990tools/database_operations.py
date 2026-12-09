@@ -283,6 +283,9 @@ class DuckDBPool:
             try:
                 with open(schema_path, 'r') as f:
                     schema_sql = f.read()
+                # The ZIP -> state table loads from the copy shipped beside this file.
+                us_zips = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'US_zips.txt.gz')
+                schema_sql = schema_sql.replace('{{US_ZIPS_PATH}}', us_zips.replace("'", "''"))
                 self.write_conn.execute(schema_sql)
                 self.write_conn.commit()
             except Exception as e:

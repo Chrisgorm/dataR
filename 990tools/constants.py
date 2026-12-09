@@ -6,6 +6,7 @@ This module contains all shared constants used across the IRS 990 processing sys
 Consolidated from multiple files to provide a single source of truth.
 """
 
+import paths
 import re
 
 # Valid US state and territory abbreviations
@@ -106,10 +107,10 @@ FEED_BATCH_SIZE = 500
 
 # Database constants
 DEFAULT_DB_PATH = "irs990.duckdb"
-DEFAULT_ZIPS_DIR = "/Volumes/Data/irs_zips"
-DEFAULT_OUT_DIR = "/Volumes/Data/tsvs"
-DEFAULT_ANAL_DIR = "/Volumes/Data/atsvs"
-DEFAULT_FINAL_DIR = "/Volumes/Data/final"
+DEFAULT_ZIPS_DIR = paths.ZIPS_DIR
+DEFAULT_OUT_DIR = paths.OUT_DIR
+DEFAULT_ANAL_DIR = paths.ANAL_DIR
+DEFAULT_FINAL_DIR = paths.FINAL_DIR
 
 # Bulk insert batch size for database operations
 BULK_INSERT_BATCH_SIZE = 100000

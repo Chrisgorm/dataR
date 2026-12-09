@@ -6,6 +6,7 @@ This script runs the 990processor pipeline with cProfile to collect
 performance metrics and identify bottlenecks.
 """
 
+import paths
 import cProfile
 import pstats
 import io
@@ -28,11 +29,11 @@ def profile_pipeline():
 
     # Use the existing database and directories
     processor = IRS990Processor(
-        db_path="/Volumes/Data/final/irs990.db",
-        zips_dir="/Volumes/Data/irs_zips",
-        out_dir="/Volumes/Data/tsvs",
-        anal_dir="/Volumes/Data/atsvs",
-        final_dir="/Volumes/Data/final",
+        db_path=paths.DB_PATH,
+        zips_dir=paths.ZIPS_DIR,
+        out_dir=paths.OUT_DIR,
+        anal_dir=paths.ANAL_DIR,
+        final_dir=paths.FINAL_DIR,
         verbose=True
     )
 

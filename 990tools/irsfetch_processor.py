@@ -6,6 +6,7 @@ This module handles downloading IRS 990 ZIP files from the IRS website
 and recompressing them to standard format for processing.
 """
 
+import paths
 import os
 import sys
 import argparse
@@ -39,7 +40,7 @@ from queue_status_display import QueueStatusDisplay
 class IRSFetchProducer(BaseProducer):
     """Producer for IRS ZIP file download operations"""
 
-    def __init__(self, db_ops: DatabaseOperations, zips_dir: str = "/Volumes/Data/irs_zips"):
+    def __init__(self, db_ops: DatabaseOperations, zips_dir: str = paths.ZIPS_DIR):
         super().__init__(db_ops, batch_size=10)  # Small batches for years
         self.zips_dir = zips_dir
         self.min_year = 2017
@@ -100,7 +101,7 @@ class IRSFetchProducer(BaseProducer):
 class IRSFetchConsumer(BaseConsumer):
     """Consumer for IRS ZIP file operations"""
 
-    def __init__(self, db_ops: DatabaseOperations, zips_dir: str = "/Volumes/Data/irs_zips"):
+    def __init__(self, db_ops: DatabaseOperations, zips_dir: str = paths.ZIPS_DIR):
         super().__init__(db_ops)
         self.zips_dir = zips_dir
         self.downloaded_zips = 0
@@ -349,7 +350,7 @@ class IRSFetchConsumer(BaseConsumer):
 class IRSFetchProcessor(BaseProcessor):
     """Processor for downloading and recompressing IRS ZIP files using producer-consumer pattern"""
   
-    def __init__(self, zips_dir: str = "/Volumes/Data/irs_zips", db_path: str = "irs990.db"):
+    def __init__(self, zips_dir: str = paths.ZIPS_DIR, db_path: str = "irs990.db"):
         self.db_ops = DatabaseOperations(db_path=db_path, read_only=False)
         super().__init__(self.db_ops)
         self.zips_dir = zips_dir
@@ -524,7 +525,7 @@ def main():
     parser = argparse.ArgumentParser(description="IRS ZIP File Fetch and Recompress Processor")
     parser.add_argument("--start-year", type=int, default=2017, help="Start year for fetching (default: 2017)")
     parser.add_argument("--end-year", type=int, default=2030, help="End year for fetching (default: 2030)")
-    parser.add_argument("--zips-dir", default="/Volumes/Data/irs_zips", help="ZIP files directory")
+    parser.add_argument("--zips-dir", default=paths.ZIPS_DIR, help="ZIP files directory")
     parser.add_argument("--db-path", default="irs990.db", help="Database path")
     parser.add_argument("--quiet", "-q", action="store_true", help="Quiet mode - minimal logging")
 
