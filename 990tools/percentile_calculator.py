@@ -81,19 +81,22 @@ class PercentileCalculator(BaseProcessor):
                 work_queue.put(WorkUnit.sentinel(0))
 
         def _process_work_item(charity: Charity) -> PendingDatabaseContext:
-            # Denominator logic: prefer receipt_amt (income), fallback to total_exp
-            denominator = None
-            if charity.receipt_amt and charity.receipt_amt > 0:
-                denominator = charity.receipt_amt
-            elif charity.total_exp and charity.total_exp > 0:
-                denominator = charity.total_exp
+            # Same arithmetic as base_parser.py, so a row filled here matches one the xml
+            # step filled: denominator = total_assets + receipts, and each _pct is a
+            # percentage (x100, 2 places) of total_exp, 0.0 when total_exp is missing.
+            denominator = (charity.total_assets or 0) + (charity.receipt_amt or 0)
 
-            # Compute _pct values (safe division)
-            comp_pct = charity.officer_comp / denominator if denominator and charity.officer_comp else None
-            travel_pct = charity.travel_amt / denominator if denominator and charity.travel_amt else None
-            conferences_pct = charity.conferences_amt / denominator if denominator and charity.conferences_amt else None
-            grants_pct = charity.grants_to_others / denominator if denominator and charity.grants_to_others else None
-            foreign_pct = charity.foreign_expenses / denominator if denominator and charity.foreign_expenses else None
+            def _pct(value):
+                if not charity.total_exp or value is None:
+                    return 0.0
+                return round(value / charity.total_exp * 100, 2)
+
+            comp_pct = _pct(charity.officer_comp)
+            travel_pct = _pct(charity.travel_amt)
+            conferences_pct = _pct(charity.conferences_amt)
+            grants_pct = _pct(charity.grants_to_others)
+            # 990-EZ and 990-PF have no foreign-expense line; the parser leaves these NULL.
+            foreign_pct = None if charity.foreign_expenses is None else _pct(charity.foreign_expenses)
 
             context = PendingDatabaseContext()
             context.addOperationToDatabase(DatabaseOperation(
@@ -132,6 +135,7 @@ class PercentileCalculator(BaseProcessor):
             work_queue.task_done()
 
         producer.join()
+        self.db_ops.commit()
         print(f"Step 'ratios' complete: {processed} charities updated")
         return processed
 

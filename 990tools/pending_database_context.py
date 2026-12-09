@@ -64,6 +64,7 @@ class PendingDatabaseContext:
         self.xml_content = xml_content
         self.objects: Dict[str, List[Any]] = {
             'charity': [],
+            'backfill': [],  # stub rows for grant recipients with no filing of their own
             'irsbmf': [], # for IRS BMF records (not from XML, but collected during BMF processing)
             'officer': [],
             'grant': [],
@@ -266,7 +267,7 @@ class PendingDatabaseContext:
 
                 # Insert any real objects first (normal for XML parsing, skipped in address dedup)
                 for obj_type in ['zipfile', 'xmlfile', 'charity', 'officer', 'grant',
-                                    'contractor', 'political_contribution', 'address', 'geocoding','irsbmf']:
+                                    'contractor', 'political_contribution', 'address', 'geocoding','irsbmf', 'backfill']:
                     objects = self.objects.get(obj_type, [])
                     if objects:   # <-- only call if there are actual objects
                         if PDC_DEBUG: print(f"###DEBUG### PDC_SAVE: Inserting {len(objects)} {obj_type} objects")

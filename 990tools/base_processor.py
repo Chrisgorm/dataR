@@ -499,6 +499,8 @@ class BaseProcessor:
         self.pbar = start_progress_reporting(total=total, desc=desc, unit=unit)
 
         self.total_processed = 0
+        self._producer_errors = 0
+        self._producer_error_lock = threading.Lock()
 
         # Start feeder thread
         feeder_thread = threading.Thread(
@@ -560,6 +562,8 @@ class BaseProcessor:
         log_info(f"Processing complete: {self.total_processed} items processed")
         if hasattr(self, 'queue_status_display'):
             self.queue_status_display.stop()
+        if self._producer_errors:
+            raise RuntimeError(f"{self._producer_errors} work item(s) failed in the producers; see the errors above")
         return self.total_processed
 
     def _producer_worker(self, producer_id: int, num_producers: int):
@@ -573,27 +577,30 @@ class BaseProcessor:
                 break
             item = self.work_queue.get()
 
-            if item.is_sentinel_for(producer_id):
+            # Stop on any sentinel. The feeder sends exactly one per producer, so each
+            # producer still takes exactly one. Waiting for the one with its own id, and
+            # putting the others back, let producers trade sentinels for minutes.
+            if item.is_sentinel():
                 self.work_queue.task_done()
-                # Send sentinel to result queue
                 self.result_queue.put(WorkUnit.sentinel(producer_id))
                 log_info(f"Producer {producer_id} processed {processed_count} items, sending sentinel to consumer")
                 break
-            elif item.is_sentinel():
-                # Sentinel for another producer, put back
-                self.work_queue.put(item)
-                # Do not call task_done() for items that are put back
-                time.sleep(0.1)  # Avoid busy waiting
-                continue
 
-            if item.type == 'work':
-                pdc = self._process_work_item(item.data)
-                self.result_queue.put(WorkUnit.result(pdc))
-                processed_count += 1
-            elif item.type == 'batch':
-                pdc = self._process_batch(item.data)
-                self.result_queue.put(WorkUnit.result(pdc))
-                processed_count += 1
+            # An exception here used to kill the thread before it sent its sentinel, and the
+            # consumer then waited for that sentinel forever. Log it, count it, keep draining.
+            try:
+                if item.type == 'work':
+                    pdc = self._process_work_item(item.data)
+                    self.result_queue.put(WorkUnit.result(pdc))
+                    processed_count += 1
+                elif item.type == 'batch':
+                    pdc = self._process_batch(item.data)
+                    self.result_queue.put(WorkUnit.result(pdc))
+                    processed_count += 1
+            except Exception as e:
+                with self._producer_error_lock:
+                    self._producer_errors += 1
+                log_error(f"Producer {producer_id}: {item.type} item failed: {e}", exc_info=True)
 
             self.work_queue.task_done()
 

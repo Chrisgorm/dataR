@@ -17,7 +17,7 @@ from pathlib import Path
 
 from logging_utils import log_info, log_error, log_debug, log_warning
 from config import global_config
-from base_processor import BaseProducer, BaseConsumer, ThreadPoolManager, ThreadPoolConfig, PoolConfig
+from base_processor import BaseProcessor, BaseProducer, BaseConsumer, ThreadPoolManager, ThreadPoolConfig, PoolConfig
 from database_operations import DatabaseOperations, DatabaseOperation, DatabaseOperationType
 
 
@@ -42,7 +42,7 @@ class PhotoProducer(BaseProducer):
             FROM Officers o
             JOIN Charities c ON o.charity_id = c.charity_id
             WHERE o.master_id IS NULL
-            AND (o.photo_url IS NULL OR o.photo_url = '')
+            AND o.photo_url IS NULL
             AND o.first_name IS NOT NULL AND o.last_name IS NOT NULL
             ORDER BY o.last_name, o.first_name
             LIMIT ? OFFSET ?
@@ -94,7 +94,7 @@ class PhotoProducer(BaseProducer):
             SELECT COUNT(*) FROM Officers o
             JOIN Charities c ON o.charity_id = c.charity_id
             WHERE o.master_id IS NULL
-            AND (o.photo_url IS NULL OR o.photo_url = '')
+            AND o.photo_url IS NULL
             AND o.first_name IS NOT NULL AND o.last_name IS NOT NULL
         """
         result = self.db_ops.execute_query(query).fetchone()
@@ -158,15 +158,13 @@ class PhotoConsumer(BaseConsumer):
         if not self.api_key:
             return None
 
-        # Rate limit
-        self._rate_limit()
-
-        # Check cache first
         cache_key = self._get_cache_key(name)
         cached_result = self._load_cache(cache_dir, cache_key)
         if cached_result:
             log_debug(f"Using cached result for {name}")
             return cached_result.get('photo_url')
+
+        self._rate_limit()
 
         # Make API request
         url = "https://kgsearch.googleapis.com/v1/entities:search"
@@ -233,9 +231,7 @@ class PhotoConsumer(BaseConsumer):
                         update_children_query = """
                             UPDATE Officers
                             SET photo_url = ?
-                            WHERE master_id = (
-                                SELECT master_id FROM Officers WHERE officer_id = ?
-                            )
+                            WHERE master_id = ?
                         """
                         self.db_ops.execute_query(update_children_query, (photo_url, officer_id))
 
@@ -253,9 +249,7 @@ class PhotoConsumer(BaseConsumer):
                         update_children_query = """
                             UPDATE Officers
                             SET photo_url = ''
-                            WHERE master_id = (
-                                SELECT master_id FROM Officers WHERE officer_id = ?
-                            )
+                            WHERE master_id = ?
                         """
                         self.db_ops.execute_query(update_children_query, (officer_id,))
 
@@ -294,29 +288,28 @@ class PhotoProcessor:
             log_warning("No Google Knowledge Graph API key available, skipping photo processing")
             return 0
 
-        # Create producer and consumer instances
         producer = PhotoProducer(self.db_ops, self.cache_dir, self.thread_pool_config)
         consumer = PhotoConsumer(self.db_ops, self.thread_pool_config)
+        with_photo_sql = "SELECT COUNT(*) FROM Officers WHERE photo_url IS NOT NULL AND photo_url <> ''"
+        with_photo_before = self.db_ops.execute_query(with_photo_sql).fetchone()[0]
 
-        # Collect operations using producer
-        operations = producer.collect_operations_parallel(max_workers=4)
+        # Every officer handled gets photo_url set (a URL, or '' for none found), which
+        # drops it out of the work query, so each batch is read from offset 0.
+        processed_count = 0
+        max_files = global_config.max_files
+        while not BaseProcessor.exit_processing:
+            batch = producer._get_work_batch(0)
+            if not batch:
+                break
+            if max_files:
+                batch = batch[:max_files - processed_count]
+            operations = producer._process_work_batch(batch)
+            processed_count += consumer._process_operations_batch({'generic_update': operations})
+            self.db_ops.commit()
+            log_info(f"Photo lookups so far: {processed_count}")
+            if max_files and processed_count >= max_files:
+                break
 
-        if not operations:
-            log_info("No officers found needing photo processing")
-            return 0
-
-        log_info(f"Collected {len(operations)} photo search operations")
-
-        # Execute operations using consumer
-        processed_count = consumer.execute_operations_parallel(operations)
-
-        # Commit all database changes
-        self.db_ops.commit()
-
-        # Calculate updated count (operations that found photos)
-        updated_count = sum(1 for op in operations
-                          if op.data.get('operation_name') == "search_officer_photo" and
-                          op.data.get('photo_found', False))
-
-        log_info(f"Photo processing complete. Processed {processed_count} operations, updated {updated_count} officers with photos.")
+        updated_count = self.db_ops.execute_query(with_photo_sql).fetchone()[0] - with_photo_before
+        log_info(f"Photo processing complete. Looked up {processed_count} officers, found {updated_count} photos.")
         return updated_count
