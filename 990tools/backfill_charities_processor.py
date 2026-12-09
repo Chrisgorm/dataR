@@ -5,7 +5,7 @@ backfill_charities_processor.py - Processor for creating backfill stubs for unma
 
 from typing import List, Dict, Any, Tuple, Optional
 import queue
-from database_operations import DatabaseOperations, DatabaseOperationType
+from database_operations import DatabaseOperations, DatabaseOperation, DatabaseOperationType
 from logging_utils import log_info, log_debug
 from config import global_config
 from base_processor import BaseProcessor, WorkUnit
@@ -30,6 +30,7 @@ class BackfillCharitiesProcessor(BaseProcessor):
         FROM Grants
         WHERE recipient_ein IS NOT NULL
         AND recipient_ein NOT IN (SELECT ein FROM Charities)
+        AND recipient_ein NOT IN (SELECT recipient_ein FROM Backfill)
         """
         result = self.db_ops.execute_query(query)
         total = result.fetchone()[0]
@@ -61,11 +62,13 @@ class BackfillCharitiesProcessor(BaseProcessor):
     def _get_work_batch(self, last_id: Optional[str]) -> Tuple[List[Dict[str, Any]], Optional[str]]:
         query = """
         SELECT recipient_ein, ANY_VALUE(grantee_name) as name, ANY_VALUE(colocator) as colocator,
-               SUBSTR(ANY_VALUE(colocator), STRPOS(ANY_VALUE(colocator), ':') + 1) as zip_code,
+               -- Only a PO-box colocator (PO:<box>:<zip>) carries a ZIP; LL: is lat/lon, FA: a country.
+               NULLIF(ANY_VALUE(CASE WHEN colocator LIKE 'PO:%' THEN SPLIT_PART(colocator, ':', 3) END), '') as zip_code,
                MIN(grant_id) as min_id
         FROM Grants
         WHERE recipient_ein IS NOT NULL
         AND recipient_ein NOT IN (SELECT ein FROM Charities)
+        AND recipient_ein NOT IN (SELECT recipient_ein FROM Backfill)
         GROUP BY recipient_ein
         """
         params: Tuple = (self.batch_size,)
@@ -82,6 +85,7 @@ class BackfillCharitiesProcessor(BaseProcessor):
         context = PendingDatabaseContext()
         for item in batch:
             backfill = Backfill(
+                grant_id=item['min_id'],
                 recipient_ein=item['recipient_ein'],
                 name=item['name'],
                 colocator=item['colocator'],
