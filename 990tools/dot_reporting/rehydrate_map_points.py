@@ -12,6 +12,9 @@ Usage:
 
 from __future__ import annotations
 
+import os as _os, sys as _sys
+_sys.path.append(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # for paths.py
+import paths  # noqa: E402
 import argparse
 import json
 import re
@@ -28,7 +31,7 @@ _LEAFLET_RE = re.compile(
     re.DOTALL,
 )
 
-DEFAULT_DB = Path("/Volumes/Data/final/irs990.duckdb")
+DEFAULT_DB = Path(paths.DB_PATH)
 
 
 def enrich_clusters_from_db(

@@ -21,6 +21,9 @@ Usage:
 
 from __future__ import annotations
 
+import os as _os, sys as _sys
+_sys.path.append(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # for paths.py
+import paths  # noqa: E402
 import argparse
 import html
 import json
@@ -39,7 +42,7 @@ DOT_REPORTING = REPO_ROOT / "dot_reporting"
 if str(DOT_REPORTING) not in sys.path:
     sys.path.insert(0, str(DOT_REPORTING))
 
-DEFAULT_DB = "/Volumes/Data/final/irs990.duckdb"
+DEFAULT_DB = paths.DB_PATH
 
 # Co-tenant types we care about for Treasury packaging
 COTENANT_TYPES = (

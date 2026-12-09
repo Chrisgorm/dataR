@@ -18,6 +18,7 @@ Usage:
 
 from __future__ import annotations
 
+import paths
 import argparse
 import json
 import os
@@ -31,8 +32,8 @@ from database_operations import DatabaseOperations
 from geocoding_api_processor import GeocodingAPIProcessor, GeocodingWorkUnit
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_DB = "/Volumes/Data/final/irs990.duckdb"
-DEFAULT_FINAL_DIR = "/Volumes/Data/final"
+DEFAULT_DB = paths.DB_PATH
+DEFAULT_FINAL_DIR = paths.FINAL_DIR
 DEFAULT_STATUSES = ("grok_pending",)
 GROK_FAILURE_STATUSES = (
     "grok:UNKN",

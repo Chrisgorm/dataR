@@ -9,6 +9,7 @@ are written as a directory of ~256 MB ZSTD shards.
 
 from __future__ import annotations
 
+import paths
 import argparse
 import json
 import os
@@ -20,9 +21,9 @@ from pathlib import Path
 import duckdb
 from huggingface_hub import HfApi, create_repo, upload_folder, upload_large_folder
 
-DEFAULT_DB = "/Volumes/Data/final/irs990.duckdb"
+DEFAULT_DB = paths.DB_PATH
 DEFAULT_REPO = "piercewetter3/irs-990-parsed"
-DEFAULT_OUT = "/Volumes/Data/final/parquet_export_990"
+DEFAULT_OUT = paths.final_file("parquet_export_990")
 DEFAULT_SCHEMA = Path(__file__).resolve().parent / "schema_duckdb.sql"
 SHARD_MIN_ROWS = 2_000_000
 FILE_SIZE_BYTES = "256MB"

@@ -171,7 +171,7 @@ def main():
     """Main function to scan and recompress ZIPs."""
     check_tools()
 
-    # Get base directory (e.g., /Volumes/Data/irs_zips)
+    # Get base directory (e.g., ~/irs990_data/irs_zips)
     base_dir = os.getcwd()
     ensure_permissions(base_dir)
 

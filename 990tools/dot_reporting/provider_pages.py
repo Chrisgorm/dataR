@@ -14,6 +14,9 @@ From focus medicare report generation, call write_provider_page() per cluster NP
 
 from __future__ import annotations
 
+import os as _os, sys as _sys
+_sys.path.append(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # for paths.py
+import paths  # noqa: E402
 import argparse
 import html
 import json
@@ -34,7 +37,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from generate_address_reports import CSS, fmt_money, google_maps_url  # noqa: E402
 from generate_focus_reports import ensure_medicare_rollup  # noqa: E402
 
-DEFAULT_DB = os.environ.get("IRS990_DB_PATH", "/Volumes/Data/final/irs990.duckdb")
+DEFAULT_DB = paths.DB_PATH
 DEFAULT_PROVIDERS_DIR = SCRIPT_DIR / "reports" / "providers"
 
 # Fallback labels for high-volume CPT/HCPCS missing from incomplete hcpcs_codes loads.
@@ -116,7 +119,7 @@ def load_hcpcs_labels(conn: duckdb.DuckDBPyConnection | None = None) -> dict[str
         # Sidecar written when main DB was locked during CMS load
         side = os.environ.get(
             "HCPCS_CODES_DB",
-            "/Volumes/Data/final/hcpcs_codes.duckdb",
+            paths.final_file("hcpcs_codes.duckdb"),
         )
         if os.path.exists(side):
             try:

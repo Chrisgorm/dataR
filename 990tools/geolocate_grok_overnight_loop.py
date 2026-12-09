@@ -8,6 +8,7 @@ Run:
 
 from __future__ import annotations
 
+import paths
 import json
 import os
 import re
@@ -23,8 +24,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import duckdb
 
 ROOT = Path(__file__).resolve().parent
-DB_PATH = "/Volumes/Data/final/irs990.duckdb"
-FINAL_DIR = "/Volumes/Data/final"
+DB_PATH = paths.DB_PATH
+FINAL_DIR = paths.FINAL_DIR
 PATTERNS_PATH = ROOT / "geocoding_patterns.json"
 STATE_PATH = ROOT / "geolocate_grok_overnight_state.json"
 LOCK_PATH = ROOT / "geolocate_grok_overnight.lock"

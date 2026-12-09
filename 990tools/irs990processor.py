@@ -14,6 +14,7 @@ Key Features:
 """
 
 
+import paths
 import os
 import sys
 import argparse
@@ -92,10 +93,10 @@ from base_processor import BaseProcessor
 
 # Constants
 DEFAULT_DB_PATH = "irs990.duckdb"
-DEFAULT_ZIPS_DIR = "/Volumes/Data/irs_zips"
-DEFAULT_OUT_DIR = "/Volumes/Data/tsvs"
-DEFAULT_ANAL_DIR = "/Volumes/Data/atsvs"
-DEFAULT_FINAL_DIR = "/Volumes/Data/final"
+DEFAULT_ZIPS_DIR = paths.ZIPS_DIR
+DEFAULT_OUT_DIR = paths.OUT_DIR
+DEFAULT_ANAL_DIR = paths.ANAL_DIR
+DEFAULT_FINAL_DIR = paths.FINAL_DIR
 
 # Processing version constants
 CURRENT_PROCESSING_VERSION = 2  # Increment when processing logic changes (refactored)
@@ -132,7 +133,8 @@ class IRS990Processor(BaseProcessor):
                  out_dir: str = DEFAULT_OUT_DIR, anal_dir: str = DEFAULT_ANAL_DIR,
                  final_dir: str = DEFAULT_FINAL_DIR, verbose: bool = False, quiet: bool = False, max_files: Optional[int] = None, log_sql: bool = False, workers: int = MAX_WORKERS, dbUI: bool = False, profile_seconds: Optional[int] = None, progress: str = "files", extract: Optional[List[str]] = None, extract_dest: Optional[str] = None, nostats: bool = False, no_backpressure: bool = False, collect_xpath_stats: bool = False):
         # Set global config from parameters (for backward compatibility)
-        global_config.db_path = db_path if db_path != DEFAULT_DB_PATH else os.path.join(final_dir, "irs990.duckdb")
+        global_config.db_path = db_path if db_path != DEFAULT_DB_PATH else (
+            paths.DB_PATH if os.environ.get("IRS990_DB_PATH") else os.path.join(final_dir, "irs990.duckdb"))
         global_config.final_dir = final_dir
         global_config.zips_dir = zips_dir
         global_config.out_dir = out_dir
@@ -1064,6 +1066,10 @@ def main():
                 log_info("Shutdown requested during processing steps")
                 break
             step = steps[i]
+            # geolocate_new reruns geolocate_census + geolocate_api, which sit
+            # just before it in the list, so only run it when asked for alone.
+            if step == "geolocate_new" and start_idx != stop_idx:
+                continue
             log_info(f"Starting step: {step}")
             action = step_actions[step]
             if action:

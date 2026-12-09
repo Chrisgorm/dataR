@@ -8,12 +8,15 @@ Used to size per-state report pages:
 Writes JSON suitable for heatmap + report generators.
 
 Usage:
-  python state_research.py --db-path /Volumes/Data/final/irs990.duckdb
+  python state_research.py --db-path ~/irs990_data/final/irs990.duckdb
   python state_research.py --focuses dot,medicare,fec --out data/state_cluster_research.json
 """
 
 from __future__ import annotations
 
+import os as _os, sys as _sys
+_sys.path.append(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # for paths.py
+import paths  # noqa: E402
 import argparse
 import json
 import os
@@ -26,7 +29,7 @@ from typing import Any
 import duckdb
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-DEFAULT_DB = "/Volumes/Data/final/irs990.duckdb"
+DEFAULT_DB = paths.DB_PATH
 DEFAULT_OUT = SCRIPT_DIR / "reports" / "state_cluster_research.json"
 
 US_STATES = (

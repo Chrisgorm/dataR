@@ -23,6 +23,9 @@ Usage:
 
 from __future__ import annotations
 
+import os as _os, sys as _sys
+_sys.path.append(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # for paths.py
+import paths  # noqa: E402
 import argparse
 import json
 import os
@@ -68,7 +71,7 @@ from generate_focus_reports import (  # noqa: E402
 from us_state_map import render_heatmap_svg  # noqa: E402
 from collections import defaultdict  # noqa: E402
 
-DEFAULT_DB = "/Volumes/Data/final/irs990.duckdb"
+DEFAULT_DB = paths.DB_PATH
 
 
 def _type_sql_for_focus(focus: str) -> str:

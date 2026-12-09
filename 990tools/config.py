@@ -7,6 +7,7 @@ configuration management and eliminate the need to pass command-line
 arguments around the codebase.
 """
 
+import paths
 from typing import Optional, List
 
 
@@ -28,10 +29,10 @@ class GlobalConfig:
 
         # Default values
         self.db_path: str = "irs990.duckdb"
-        self.zips_dir: str = "/Volumes/Data/irs_zips"
-        self.out_dir: str = "/Volumes/Data/tsvs"
-        self.anal_dir: str = "/Volumes/Data/atsvs"
-        self.final_dir: str = "/Volumes/Data/final"
+        self.zips_dir: str = paths.ZIPS_DIR
+        self.out_dir: str = paths.OUT_DIR
+        self.anal_dir: str = paths.ANAL_DIR
+        self.final_dir: str = paths.FINAL_DIR
         self.verbose: bool = False
         self.quiet: bool = False
         self.max_files: Optional[int] = None

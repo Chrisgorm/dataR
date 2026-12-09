@@ -16,6 +16,9 @@ DuckDB:
 
 from __future__ import annotations
 
+import os as _os, sys as _sys
+_sys.path.append(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # for paths.py
+import paths  # noqa: E402
 import bisect
 from dataclasses import dataclass
 from typing import Any, Iterable, Sequence
@@ -291,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument(
         "--db-path",
-        default=os.environ.get("IRS990_DB_PATH", "/Volumes/Data/final/irs990.duckdb"),
+        default=paths.DB_PATH,
     )
     p.add_argument(
         "--metric",

@@ -13,6 +13,7 @@ cluster ranking by $ cheap and detail pages can show type/$ without scanning
 
 from __future__ import annotations
 
+import paths
 import argparse
 import os
 import sys
@@ -21,10 +22,10 @@ from datetime import datetime
 
 import duckdb
 
-DEFAULT_DB = os.environ.get("IRS990_DB_PATH", "/Volumes/Data/final/irs990.duckdb")
+DEFAULT_DB = paths.DB_PATH
 DEFAULT_SIDE = os.environ.get(
     "MEDICARE_ROLLUP_DB",
-    "/Volumes/Data/final/medicare_provider_rollup.duckdb",
+    paths.final_file("medicare_provider_rollup.duckdb"),
 )
 
 

@@ -6,6 +6,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")"
+. ./env.sh
 
 PIDFILE=geolocate.pid
 LOG=geolocate_step_20260704_census.log
@@ -504,7 +505,7 @@ snapshot() {
     fi
 
     last_batch=$(echo "$recent" | /usr/bin/grep -F 'Last batch sent' | /usr/bin/tail -1 || true)
-    wal=$(ls -lah /Volumes/Data/final/irs990.duckdb.wal 2>/dev/null | awk '{print $5}' || echo "none")
+    wal=$(ls -lah $IRS990_DB_PATH.wal 2>/dev/null | awk '{print $5}' || echo "none")
     echo "[$ts] pid=$pid elapsed=$elapsed (${etsecs}s) wal=$wal $save_err" >> "$OUT"
     echo "[$ts]   $progress_str" >> "$OUT"
     echo "[$ts]   detail: $progress" >> "$OUT"

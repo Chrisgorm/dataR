@@ -3,9 +3,10 @@
 # TanStack details, medicare rollup, rank dots). Rebuilds master_index after each suite.
 set -u
 cd "$(dirname "$0")/.."
+. ./env.sh
 ROOT="$(pwd)"
 DR="dot_reporting"
-DB="${IRS990_DB_PATH:-/Volumes/Data/final/irs990.duckdb}"
+DB="$IRS990_DB_PATH"
 DAY=$(date +%Y-%m-%d)
 STAMP=$(date +%Y%m%d_%H%M%S)
 LOG="$DR/overnight_rebuild_${STAMP}.log"
@@ -27,7 +28,7 @@ ensure_medicare_rollup() {
     log "In-place rollup locked/failed — building sidecar"
     python3 -u build_medicare_provider_rollup.py \
       --db-path "$DB" \
-      --side-db /Volumes/Data/final/medicare_provider_rollup.duckdb \
+      --side-db $IRS990_FINAL_DIR/medicare_provider_rollup.duckdb \
       --memory-limit "${DUCKDB_MEMORY_LIMIT:-24GB}" --threads 4 >>"$LOG" 2>&1 \
       || log "WARN: medicare rollup build failed (reports degrade gracefully)"
   fi

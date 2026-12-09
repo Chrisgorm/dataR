@@ -25,6 +25,9 @@ Usage:
 
 from __future__ import annotations
 
+import os as _os, sys as _sys
+_sys.path.append(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # for paths.py
+import paths  # noqa: E402
 import argparse
 import json
 import os
@@ -57,10 +60,10 @@ from generate_address_reports import (  # type: ignore  # noqa: E402
     fetch_officers,
 )
 
-DEFAULT_DB = "/Volumes/Data/final/irs990.duckdb"
+DEFAULT_DB = paths.DB_PATH
 MEDICARE_ROLLUP_SIDE = os.environ.get(
     "MEDICARE_ROLLUP_DB",
-    "/Volumes/Data/final/medicare_provider_rollup.duckdb",
+    paths.final_file("medicare_provider_rollup.duckdb"),
 )
 
 
