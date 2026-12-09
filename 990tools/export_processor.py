@@ -42,21 +42,23 @@ EXPORT_QUERIES: Dict[str, str] = {
         ORDER BY filer_ein, recipient_ein, grant_id
     """,
     "contractors": f"""
-        SELECT k.filer_ein, k.name, k.amount, k.ein,
+        SELECT COALESCE(NULLIF(k.filer_ein, ''), c.ein) AS filer_ein, k.name, k.amount, k.ein,
                COALESCE(a.canonical_address, a.address_line1) AS address,
                a.zip_code, a.po_box, k.tax_year, k.colocator
         FROM Contractors k
+        LEFT JOIN Charities c ON c.charity_id = k.charity_id
         {_address_join('a', 'k.contractor_id', 'contractor')}
-        ORDER BY k.filer_ein, k.name, k.contractor_id
+        ORDER BY 1, k.name, k.contractor_id
     """,
     "political_contributions": f"""
-        SELECT p.filer_ein, p.recipient, p.amount,
+        SELECT COALESCE(NULLIF(p.filer_ein, ''), c.ein) AS filer_ein, p.recipient, p.amount,
                COALESCE(a.canonical_address, a.address_line1) AS recipient_address,
                a.zip_code AS recipient_zip, a.po_box AS recipient_po_box,
                p.tax_year, p.colocator
         FROM PoliticalContributions p
+        LEFT JOIN Charities c ON c.charity_id = p.charity_id
         {_address_join('a', 'p.political_id', 'politicalcontribution')}
-        ORDER BY p.filer_ein, p.recipient, p.political_id
+        ORDER BY 1, p.recipient, p.political_id
     """,
     "officers": """
         SELECT charity_id, first_name, last_name, compensation, tax_year, photo_url
