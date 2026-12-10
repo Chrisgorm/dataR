@@ -1,0 +1,24 @@
+# A Postgres table matched against a master list. The password comes from the environment.
+#   PGPASSWORD=... datawork run datawork/examples/postgres_grants.yaml
+name: grants
+source:
+  uri: postgresql://analyst:${PGPASSWORD}@db.internal:5432/warehouse
+  options:
+    query: SELECT * FROM grants WHERE fiscal_year >= 2020
+scale:
+  mode: big
+  sample_rows: 100000        # smoke run first; `datawork run ... --full` drops it
+match:
+  mode: reference
+  column: recipient_name
+  block_on: [recipient_state]
+  reference:
+    uri: data/bmf.parquet    # the IRS Business Master File, or any list of known entities
+    column: NAME
+    key: EIN
+aggregate:
+  group_by: [program]
+  measures: [amount]
+  rank_measure: amount
+  time_column: award_date
+  time_grain: year

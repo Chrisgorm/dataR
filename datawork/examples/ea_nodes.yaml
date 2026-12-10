@@ -1,0 +1,18 @@
+# The EA explorer's node list, from this repo. Run from the repo root:
+#   datawork run datawork/examples/ea_nodes.yaml
+name: ea_nodes
+source:
+  uri: ea-explorer/data/nodes.csv
+scale:
+  mode: small
+clean:
+  drop_columns: [logo, layer, ideology, country, slices, n_slices]
+match:
+  mode: dedupe
+  column: label
+  method: fuzzy
+  threshold: 90
+aggregate:
+  group_by: [kind, community_primary]
+  measures: [magnitude]
+  rank_measure: magnitude
