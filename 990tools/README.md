@@ -167,6 +167,35 @@ The processor generates several TSV files in the final directory:
 - `grants_latest.tsv`: Grant payment data
 - `contractors_latest.tsv`: Contractor payment data
 - `political_contributions_latest.tsv`: Political contribution data
+- `officers_latest.tsv`: Officer compensation
+
+Every row ends with four citation columns: `object_id` (the IRS e-file object id,
+the `NNN` in `NNN_public.xml`), `xml_name`, `source_zip` and `match_type`.
+`match_type` is `reported` for anything read straight off a filing. For grants it
+says where `recipient_ein_resolved` came from (`reported`, or the matching step that
+inferred it, or `synthetic`/`foreign`/`unmatched` when there is no EIN), and
+`recipient_ein_filed` keeps the EIN exactly as filed.
+
+### Releases
+
+`make_release.py` (or `run_pipeline.sh --release`) packages the exports as a
+versioned folder, `irs990-ty<years>-<yyyymmdd>`, with gzipped TSVs, a
+`manifest.json` and a README. The manifest records, for each input, the date the
+data describes: the newest file timestamp inside each IRS ZIP, the BMF extract
+dates, row counts, sha256 of every file, and the git commit that built it.
+`--publish OWNER/REPO` also creates a GitHub release with `gh`.
+
+One real tax year, from scratch:
+
+```bash
+cp config.env.example config.env   # set IRS990_DATA_DIR on a disk with room
+./run_pipeline.sh --years 2024 2024 --release
+```
+
+That needs irs.gov (ZIPs and the BMF) and the Census geocoder reachable; the
+Grok step is skipped without `XAI_API_KEY`. CI (`.github/workflows/990tools.yml`)
+runs `ci/sample_run.sh`, which does the same on the 20 files in `test_xmls/`
+with the network steps left out.
 
 ## Key Features
 

@@ -29,6 +29,9 @@ class Grant(BaseModel):
     grantee_sndx: Optional[str] = None  # Precomputed double metaphone for fuzzy matching
     grantee_name: str = ""
     recipient_ein: Optional[str] = None
+    # recipient_ein as the filing gave it ('' for none). grant_match rewrites
+    # recipient_ein in place, so this is the only copy of what was filed.
+    recipient_ein_filed: Optional[str] = None
     grant_amt: float = 0.0
     tax_year: int = 0
     colocator: Optional[str] = None
@@ -68,6 +71,8 @@ class Grant(BaseModel):
     def prep_for_insert(self):
         """Prepare the record for database insertion"""
         super().prep_for_insert()
+        if self.recipient_ein_filed is None:
+            self.recipient_ein_filed = (self.recipient_ein or "").strip()
         cleaned_name = STRIP_SUFFIX.sub('', CLEAN_AND.sub(' & ', self.grantee_name.lower()))
         primary, secondary = fuzzy.DMetaphone()(cleaned_name)
         self.grantee_sndx = f"{primary}|{secondary}" if primary and secondary else primary or secondary or ''
@@ -103,6 +108,7 @@ class Grant(BaseModel):
             'grantee_name': self.grantee_name or "",
             'grantee_sndx': self.grantee_sndx,
             'recipient_ein': self.recipient_ein or "",
+            'recipient_ein_filed': self.recipient_ein_filed,
             'grant_amt': self.grant_amt,
             'tax_year': self.tax_year,
             'colocator': self.colocator or "",

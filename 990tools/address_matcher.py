@@ -182,7 +182,8 @@ class AddressMatcher:
         result = conn.execute(
             """
             UPDATE Grants g
-            SET recipient_ein_backfilled = m.recipient_ein
+            SET recipient_ein_backfilled = m.recipient_ein,
+                recipient_ein_source = 'name_address'
             FROM grant_update_map m
             WHERE g.grant_id = m.grant_id
               AND (g.recipient_ein IS NULL OR g.recipient_ein = '')
@@ -201,7 +202,6 @@ class AddressMatcher:
 
     def match_grants(self, dry_run: bool = False, batch_size: int = 50000) -> Dict[str, int]:
         """Full pipeline: BMF pre-backfill → geo normalization → name-based EIN consolidation."""
-        self._load_rules()  # Lazy load rules only when we actually run matching
         log_info("Starting full grant normalization + EIN backfill...")
 
         stats = {
@@ -230,6 +230,7 @@ class AddressMatcher:
                 # ====================== ALL COLUMNS FIRST ======================
                 log_info("Creating all required columns...")
                 conn.execute("ALTER TABLE Grants ADD COLUMN IF NOT EXISTS recipient_ein_backfilled VARCHAR;")
+                conn.execute("ALTER TABLE Grants ADD COLUMN IF NOT EXISTS recipient_ein_source VARCHAR;")
                 conn.execute("ALTER TABLE Grants ADD COLUMN IF NOT EXISTS grantee_name_bmf VARCHAR;")
                 conn.execute("ALTER TABLE Grants ADD COLUMN IF NOT EXISTS grantee_name_geo VARCHAR;")
                 conn.execute("ALTER TABLE Grants ADD COLUMN IF NOT EXISTS grantee_name_conc VARCHAR;")
@@ -245,7 +246,8 @@ class AddressMatcher:
                     UPDATE Grants g
                     SET 
                         grantee_name_bmf = UPPER(b.name),
-                        recipient_ein_backfilled = b.ein
+                        recipient_ein_backfilled = b.ein,
+                        recipient_ein_source = 'bmf'
                     FROM IrsBmf b
                     WHERE REPLACE(REPLACE(g.recipient_ein, '-', ''), ' ', '') = 
                           REPLACE(REPLACE(b.ein, '-', ''), ' ', '')
@@ -272,42 +274,11 @@ class AddressMatcher:
                     )
                     self.dump_stats(conn, "After Case Normalization")
 
-                    BATCH_SIZE = 1000
-                    commit_threshold = 0
-
-                    for core, rule in self.rules.items():
-                        variants = rule.get('variants', []) if isinstance(rule, dict) else rule
-                        if not variants:
-                            continue
-
-                        log_info(f"Processing rule '{core}' with {len(variants):,} variants...")
-
-                        for i in range(0, len(variants), BATCH_SIZE):
-                            batch = variants[i:i + BATCH_SIZE]
-                            # Variants are already UPPER (rules generation lowercases then UPPERs)
-                            variant_list = "', '".join(v.replace("'", "''") for v in batch)
-
-                            # Pass 1: BMF names (fast path — grantee_name_bmf already UPPER from BMF step;
-                            # NULLs naturally excluded by IN, no COALESCE needed)
-                            conn.execute(f"""
-                                UPDATE Grants
-                                SET grantee_name_geo = '{core.replace("'", "''").upper()}'
-                                WHERE grantee_name_geo IS NULL
-                                  AND grantee_name_bmf IN ('{variant_list}')
-                            """)
-
-                            # Pass 2: Original names (grantee_name is mixed-case so UPPER() required here;
-                            # automatically skips rows already set by Pass 1)
-                            conn.execute(f"""
-                                UPDATE Grants
-                                SET grantee_name_geo = '{core.replace("'", "''").upper()}'
-                                WHERE grantee_name_geo IS NULL
-                                  AND UPPER(grantee_name) IN ('{variant_list}')
-                            """)
-
-                            commit_threshold += 1
-                            if commit_threshold % 10 == 0:  # commit every 10 batches to avoid long transactions
-                                self.db_ops._intermediate_commit_and_checkpoint(conn, 0)
+                    # The name-rules loop that used to sit here only touched rows WHERE
+                    # grantee_name_geo IS NULL, and the UPDATE just above leaves none, so it
+                    # never changed a row. It issued two UPDATEs per batch of each of 336k
+                    # rules, which took over 10 minutes on 20 sample filings. Applying the
+                    # rules for real changes matching results; _load_rules is kept for that.
                     self.db_ops._intermediate_commit_and_checkpoint(conn, stats["geo_normalized"])
 
                     self.dump_stats(conn, "After Geo Rules Normalization")
@@ -529,6 +500,7 @@ class AddressMatcher:
                         UPDATE Grants 
                         SET 
                             recipient_ein_backfilled = ?,
+                            recipient_ein_source = 'name',
                             grantee_name_conc = ?
                         WHERE grant_id = ?;
                     """, [winner_ein, new_conc_name, grant_id])
@@ -672,7 +644,7 @@ class AddressMatcher:
                 else:
                     conn.execute("""
                         UPDATE Grants 
-                        SET recipient_ein_backfilled = ?
+                        SET recipient_ein_backfilled = ?, recipient_ein_source = 'address'
                         WHERE grant_id = ?
                     """, [winner_ein, grant_id])
 

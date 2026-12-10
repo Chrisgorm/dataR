@@ -1338,6 +1338,7 @@ FROM read_json_auto('{mappings_path}') t, UNNEST(t) u(key, value);
 
 UPDATE Grants g
 SET recipient_ein_backfilled = l.assigned_ein,
+    recipient_ein_source = 'llm',
     grantee_name_bmf = (SELECT name FROM bmf_analysis WHERE ein = l.assigned_ein LIMIT 1)
 FROM llm_ein_assignments l
 WHERE UPPER(COALESCE(g.grantee_name, '')) = l.grantee_name_upper

@@ -284,7 +284,7 @@ class GrantMatchProcessor(BaseProcessor):
             # (your original script logic)
             update_sql = f"""
             UPDATE Grants 
-            SET recipient_ein = '{ein}'
+            SET recipient_ein = '{ein}', recipient_ein_match = 'foreign'
             WHERE { ' OR '.join(conditions) };
             """
             self.db_ops.execute_query(update_sql)
@@ -363,7 +363,7 @@ class GrantMatchProcessor(BaseProcessor):
         """First pass: exact colocator match (best case)."""
         self.db_ops.execute_query("""
         UPDATE Grants g
-        SET recipient_ein = a.ein
+        SET recipient_ein = a.ein, recipient_ein_match = 'authoritative'
         FROM AuthoritativeEin a
         WHERE g.grantee_name = a.name
           AND g.colocator = a.colocator
@@ -375,7 +375,7 @@ class GrantMatchProcessor(BaseProcessor):
         """Second pass: loose_colocator match (weeds)."""
         self.db_ops.execute_query("""
         UPDATE Grants g
-        SET recipient_ein = a.ein
+        SET recipient_ein = a.ein, recipient_ein_match = 'authoritative'
         FROM AuthoritativeEin a
         WHERE g.grantee_name = a.name
           AND g.loose_colocator = a.loose_colocator
@@ -449,12 +449,8 @@ class GrantMatchProcessor(BaseProcessor):
             self.db_ops.execute_query("DROP TABLE IF EXISTS Grants_rebuild")
             self.db_ops.execute_query("""
                 CREATE TABLE Grants_rebuild AS
-                SELECT
-                    g.grant_id,
-                    g.filer_ein,
-                    g.filer_name,
-                    g.grantee_name,
-                    g.grantee_sndx,
+                -- g.* so a column added to Grants later is carried over, not dropped.
+                SELECT g.* REPLACE (
                     CASE
                         WHEN (g.recipient_ein IS NULL OR g.recipient_ein = '8686')
                              AND (g.colocator IS NULL OR g.colocator LIKE 'BOGUS:%')
@@ -462,18 +458,14 @@ class GrantMatchProcessor(BaseProcessor):
                         THEN t.generated_gin
                         ELSE g.recipient_ein
                     END AS recipient_ein,
-                    g.grant_amt,
-                    g.tax_year,
-                    g.colocator,
-                    g.filer_colocator,
-                    g.created_at,
-                    g.recipient_ein_backfilled,
-                    g.grantee_name_bmf,
-                    g.grantee_name_geo,
-                    g.grantee_name_conc,
-                    g.lat,
-                    g.lon,
-                    g.loose_colocator
+                    CASE
+                        WHEN (g.recipient_ein IS NULL OR g.recipient_ein = '8686')
+                             AND (g.colocator IS NULL OR g.colocator LIKE 'BOGUS:%')
+                             AND t.generated_gin IS NOT NULL
+                        THEN 'synthetic'
+                        ELSE g.recipient_ein_match
+                    END AS recipient_ein_match
+                )
                 FROM Grants g
                 LEFT JOIN temp_gins t
                   ON g.grantee_name = t.grantee_name
@@ -513,7 +505,7 @@ class GrantMatchProcessor(BaseProcessor):
             log_info(f"GIN single UPDATE path ({floating:,} floating)...")
             self.db_ops.execute_query("""
                 UPDATE Grants g
-                SET recipient_ein = t.generated_gin
+                SET recipient_ein = t.generated_gin, recipient_ein_match = 'synthetic'
                 FROM temp_gins t
                 WHERE g.grantee_name = t.grantee_name
                   AND (g.colocator IS NULL OR g.colocator LIKE 'BOGUS:%')
