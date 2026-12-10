@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "datawork"
+version = "0.1.0"
+description = "Guided workflow for evaluating datasets of any size: connect, decide Big or Small, profile, clean, match, aggregate, report."
+requires-python = ">=3.10"
+dependencies = [
+  "duckdb>=1.1",
+  "pandas>=2.0",
+  "pyyaml>=6.0",
+  "requests>=2.31",
+  "rapidfuzz>=3.0",
+]
+
+[project.optional-dependencies]
+sql = ["sqlalchemy>=2.0"]
+postgres = ["sqlalchemy>=2.0", "psycopg[binary]>=3.1"]
+mysql = ["sqlalchemy>=2.0", "pymysql>=1.1"]
+huggingface = ["datasets>=2.18"]
+excel = ["openpyxl>=3.1"]
+all = ["sqlalchemy>=2.0", "psycopg[binary]>=3.1", "pymysql>=1.1", "datasets>=2.18", "openpyxl>=3.1"]
+dev = ["pytest>=8", "sqlalchemy>=2.0"]
+
+[project.scripts]
+datawork = "datawork.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["datawork*"]

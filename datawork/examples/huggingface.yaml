@@ -1,0 +1,9 @@
+# A Hugging Face dataset. Without the `datasets` library it downloads the Hub's Parquet export.
+name: imdb
+source:
+  uri: hf://datasets/stanfordnlp/imdb
+  options: {split: test}
+scale:
+  mode: small
+aggregate:
+  group_by: [label]

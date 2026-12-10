@@ -50,3 +50,7 @@ grants_final.tsv
 # which is the artifact the pipeline drops in and stays committed.
 noblogs/data.index.json
 noblogs/data.detail.json
+
+# datawork run folders (databases, caches, reports)
+datawork_runs/
+*.egg-info/
