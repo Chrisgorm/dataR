@@ -7,11 +7,12 @@ the column names.
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any
 
-from . import scale, spec as specmod
+from . import designs, scale, spec as specmod
 from .connectors import Context, resolve
 from .decisions import Asker, csv_list
 from .engine import Run
@@ -40,11 +41,12 @@ def guided(uri: str, asker: Asker, base: dict | None = None, out: str | None = N
     base["source"].setdefault("uri", uri)
     spec = specmod.normalize(base)
     src = spec["source"]
+    src["base_dir"] = src.get("base_dir") or os.getcwd()
     say = asker.say
 
     # 1. connect -------------------------------------------------------------------------------
-    conn = resolve(specmod.expand_env(src["uri"]), specmod.expand_env(src.get("options") or {}),
-                   src.get("type", "auto"))
+    conn = resolve(specmod.absolutize(specmod.expand_env(src["uri"]), src["base_dir"]),
+                   specmod.expand_env(src.get("options") or {}), src.get("type", "auto"))
     say(f"Source: {src['uri']}  [{conn.kind}]")
     if conn.kind in CODE_KINDS:
         ok = asker.confirm("connect", "run_code",
@@ -69,10 +71,11 @@ def guided(uri: str, asker: Asker, base: dict | None = None, out: str | None = N
     say(f"  {', '.join(probe.notes) or 'probed'}; rows: {_n(probe.rows)}; size: {scale.human(probe.bytes)}; "
         f"columns: {len(probe.columns)}")
 
-    # 2. Big or Small -------------------------------------------------------------------------
+    # 2. Big or Small: settled from the probe, not asked. `--set scale.mode=big` overrides it.
     mode, why = scale.suggest(probe)
-    spec["scale"]["mode"] = asker.choose("scale", "mode", "Is this a Big or a Small dataset?", ["small", "big"],
-                                         mode, why, describe=scale.DESCRIBE)
+    spec["scale"]["mode"] = asker.decide("scale", "mode", "Big or Small (how every later step runs)",
+                                         ["small", "big"], mode, why)
+    say(f"  {spec['scale']['mode'].upper()}: {why}")
     big = spec["scale"]["mode"] == "big"
     smoke = 100_000 if big else None
     spec["scale"]["sample_rows"] = asker.ask_text(
@@ -181,7 +184,7 @@ def guided(uri: str, asker: Asker, base: dict | None = None, out: str | None = N
             if not ref_uri:
                 m["mode"] = "none"
             else:
-                rconn = resolve(specmod.expand_env(ref_uri))
+                rconn = resolve(specmod.absolutize(specmod.expand_env(ref_uri), src["base_dir"]))
                 rprobe = rconn.probe(ctx)
                 rcols = [cname for cname, _ in rprobe.columns]
                 rname = asker.choose("match", "reference_column", "Which reference column holds the name?", rcols,
@@ -218,16 +221,54 @@ def guided(uri: str, asker: Asker, base: dict | None = None, out: str | None = N
                                            ["day", "week", "month", "quarter", "year"], grain,
                                            f"the dates span about {span} days" if span else "")
 
-    # 6. outputs ------------------------------------------------------------------------------
+    # 6. data files --------------------------------------------------------------------------
     o = spec["outputs"]
-    o["formats"] = asker.ask_text("export", "formats", "Output formats?", ["tsv", "parquet", "html"],
+    o["formats"] = asker.ask_text("export", "formats", "Data file formats?", ["tsv", "parquet"],
                                   "TSV feeds the site like 990tools' exports; Parquet keeps types", csv_list)
     if big and a["group_by"]:
         o["partition_by"] = asker.ask_text("export", "partition_by", "Partition the Parquet output by?",
                                            a["group_by"][0], "one folder per value; readers can skip the rest",
                                            lambda s: None if s in ("-", "none") else s)
+    run.spec = spec
+    run.run("match", "aggregate")
 
-    # 7. save and run --------------------------------------------------------------------------
+    # 7. output designs, after the site's tools -------------------------------------------------
+    found = designs.detect(run.con, spec, run.state)
+    say("")
+    say("Output designs this data can carry:")
+    for d in designs.ORDER:
+        info = found[d]
+        mark = "*" if info["suggested"] else (" " if info["available"] else "-")
+        say(f"  {mark} {d:8} {designs.TITLES[d][0]}: {info['reason']}")
+    offered = [d for d in designs.ORDER if found[d]["available"]]
+    picked = asker.ask_text("designs", "designs", "Which output designs? (comma separated)",
+                            [d for d in designs.ORDER if found[d]["suggested"]],
+                            "starred ones fit this data; the site tool each follows is in its description",
+                            csv_list)
+    o["designs"] = [d for d in picked if d in offered]
+    spec["designs"] = {}
+    cols_now = [r[0] for r in run.con.execute("DESCRIBE enriched").fetchall() if not r[0].startswith("_")]
+    for d in o["designs"]:
+        cfg = dict(found[d]["config"])
+        if d in ("sankey", "network"):
+            cfg["source"] = asker.choose(d, "source", f"{designs.TITLES[d][0]}: which column is the 'from' side?",
+                                         cols_now, cfg["source"], found[d]["reason"])
+            cfg["target"] = asker.choose(d, "target", f"{designs.TITLES[d][0]}: which column is the 'to' side?",
+                                         [c for c in cols_now if c != cfg["source"]], cfg["target"], "")
+            cfg["value"] = asker.ask_text(d, "value", f"{designs.TITLES[d][0]}: size by which measure? ('-' = rows)",
+                                          cfg.get("value"), "a money column draws a money flow",
+                                          lambda s: None if s in ("-", "none", "rows") else s)
+        elif d == "map":
+            cfg["value"] = asker.ask_text(d, "value", "State map: shade by which measure? ('-' = rows)",
+                                          cfg.get("value"), f"states from '{cfg['column']}'",
+                                          lambda s: None if s in ("-", "none", "rows") else s)
+        elif d == "trend":
+            cfg["value"] = asker.ask_text(d, "value", "Year over year: running total of which measure? ('-' = rows)",
+                                          cfg.get("value"), f"dates from '{cfg['column']}'",
+                                          lambda s: None if s in ("-", "none", "rows") else s)
+        spec["designs"][d] = cfg
+
+    # 8. save and run --------------------------------------------------------------------------
     spec["decisions"] = [d.to_dict() for d in asker.log]
     run.decisions = spec["decisions"]
     path = Path(out) if out else Path(spec["workdir"]) / "workflow.yaml"
@@ -235,7 +276,7 @@ def guided(uri: str, asker: Asker, base: dict | None = None, out: str | None = N
     say("")
     say(f"Workflow saved: {path}  (re-run with: datawork run {path})")
     run.spec = spec
-    run.run("match", "report")
+    run.run("export", "report")
     return spec, run
 
 

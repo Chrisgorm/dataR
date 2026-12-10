@@ -256,8 +256,9 @@ def suggest(profile: dict) -> dict[str, Any]:
         temporal_after = is_temporal(typ) or typ in ("DATE", "TIMESTAMP")
         if cn in drops:
             continue
+        # A unique number is a key only by name: in a small table every amount can be unique too.
         if (c["non_null"] == rows and c["unique_rate"] >= 0.999 and rows > 1
-                and (c.get("avg_len") or 0) <= 64):
+                and (c.get("avg_len") or 0) <= 64 and (not numeric_after or IDISH.search(cn))):
             keys.append(cn)
         if temporal_after:
             times.append(cn)

@@ -102,8 +102,8 @@ def _finish(run: Run) -> None:
     rep = (run.state["steps"].get("report") or {}).get("stats") or {}
     if args_tables := describe_tables(run.con):
         print("\ntables: " + ", ".join(f"{t} ({n:,})" for t, n in args_tables if not t.startswith("_")))
-    if rep.get("path"):
-        print(f"report: {rep['path']}")
+    if rep.get("index"):
+        print(f"open: {rep['index']}")
     run.close()
 
 

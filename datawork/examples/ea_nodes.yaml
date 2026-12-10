@@ -16,3 +16,5 @@ aggregate:
   group_by: [kind, community_primary]
   measures: [magnitude]
   rank_measure: magnitude
+outputs:
+  designs: [table, report]

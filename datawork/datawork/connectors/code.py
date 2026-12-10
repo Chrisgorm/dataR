@@ -162,6 +162,8 @@ class DuckSQLConnector(Connector):
 
     def probe(self, ctx: Context) -> Probe:
         con = duckdb.connect()
+        if self.options.get("base_dir"):
+            con.execute(f"SET file_search_path = '{self.options['base_dir']}'")
         rel = con.sql(self.sql)
         pr = Probe(kind="duckdb-sql")
         pr.columns = list(zip(rel.columns, map(str, rel.types)))

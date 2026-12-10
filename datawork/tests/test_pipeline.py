@@ -181,7 +181,7 @@ def test_small_run_end_to_end(grants_csv, tmp_path):
     for f in ("enriched.tsv", "enriched.parquet", "report.html", "decisions.json", "by_program.tsv"):
         assert (out / f).exists(), f
     html = (out / "report.html").read_text()
-    assert "Is this a Big or a Small dataset?" in html and "Acme Foundation" in html
+    assert "Big or Small" in html and "Acme Foundation" in html
     saved = specmod.load(Path(spec["workdir"]) / "workflow.yaml")
     assert saved["decisions"] and saved["match"]["column"] == "recipient_name"
 
@@ -238,9 +238,63 @@ def test_reference_match(grants_csv, tmp_path):
 
 
 def test_interactive_prompts(grants_csv, tmp_path):
-    # Enter takes each suggestion; "2" picks the second option of the first question (big)
-    answers = "2\n\n" + "\n" * 60
-    asker = Asker(interactive=True, stream_in=io.StringIO(answers), stream_out=io.StringIO())
+    # Big or Small is settled from the probe, never asked; Enter takes every suggestion.
+    out = io.StringIO()
+    asker = Asker(interactive=True, stream_in=io.StringIO("\n" * 80), stream_out=out)
     spec, run = guided(str(grants_csv), asker, {"workdir": str(tmp_path / "w")})
-    assert spec["scale"]["mode"] == "big"
-    assert spec["decisions"][0]["answered_by"] == "person"
+    assert spec["scale"]["mode"] == "small"
+    first = spec["decisions"][0]
+    assert first["key"] == "mode" and first["answered_by"] == "auto"
+    assert "? Big or Small" not in out.getvalue()
+    assert all(d["answered_by"] == "person" for d in spec["decisions"][1:] if d["key"] != "mode")
+
+
+def test_scale_override_still_works(grants_csv, tmp_path):
+    spec, run = run_guided(str(grants_csv), tmp_path, answers={"scale.mode": "big", "sample_rows": None})
+    assert spec["scale"]["mode"] == "big" and spec["decisions"][0]["answered_by"] == "person"
+
+
+def test_designs_detected_and_drawn(grants_csv, tmp_path):
+    spec, run = run_guided(str(grants_csv), tmp_path)
+    picked = spec["outputs"]["designs"]
+    # a category -> name flow, US states, and six years of dates; a category-to-name network is offered, not suggested
+    assert {"sankey", "map", "trend", "table", "report"} <= set(picked) and "network" not in picked
+    assert spec["designs"]["sankey"]["source"] == "program" and spec["designs"]["sankey"]["target"] == "entity_name"
+    assert spec["designs"]["map"]["column"] == "state"
+    out = Path(spec["outputs"]["dir"])
+    for f in ("index.html", "sankey.html", "sankey.json", "map.html", "trend.html", "table.html", "report.html"):
+        assert (out / f).exists(), f
+    doc = json.loads((out / "sankey.json").read_text())
+    assert doc["version"] == 1 and doc["edges"][0]["kind"] == "grant" and doc["edges"][0]["amount"] > 0
+    assert "Open in Show Don" in (out / "sankey.html").read_text()  # small enough for the builder's #d= link
+    index = (out / "index.html").read_text()
+    assert "Money flow" in index and "State map" in index and "Not drawn" not in index
+
+
+def test_network_from_edge_list(tmp_path):
+    p = tmp_path / "edges.csv"
+    lines = ["donor,recipient,amount"]
+    for i in range(30):
+        lines.append(f"Fund {i % 4},Org {i % 9},{1000 * (i + 1)}")
+    lines.append("Org 1,Org 2,500")  # a recipient that gives onward: a second Sankey column
+    p.write_text("\n".join(lines) + "\n")
+    spec, run = run_guided(str(p), tmp_path)
+    assert "network" in spec["outputs"]["designs"] and "sankey" in spec["outputs"]["designs"]
+    assert spec["designs"]["network"]["source"] == "donor"
+    out = Path(spec["outputs"]["dir"])
+    html = (out / "network.html").read_text()
+    assert "cytoscape" in html.lower() and (out / "edges.csv").read_text().startswith("source,target,relation,label")
+    made = run.state["steps"]["designs"]["stats"]["made"]
+    assert made["network"]["nodes"] == 13 and "error" not in made["sankey"]
+
+
+def test_replay_from_another_directory(grants_csv, tmp_path, monkeypatch):
+    monkeypatch.chdir(grants_csv.parent)
+    spec, run = run_guided("grants.csv", tmp_path, answers={"designs": ["table"]})
+    run.close()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    again = Run(specmod.load(Path(spec["workdir"]) / "workflow.yaml"), log=lambda *_: None)
+    again.run()
+    assert again.state["steps"]["ingest"]["stats"]["rows"] == 401

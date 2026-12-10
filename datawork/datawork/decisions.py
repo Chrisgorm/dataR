@@ -125,6 +125,14 @@ class Asker:
                 return self.answers[k]
         return _MISSING
 
+    def decide(self, step: str, key: str, question: str, options: Sequence[str], suggested: Any,
+               reason: str = "") -> Any:
+        """A fork settled from evidence without asking; a preset answer (--set) still wins."""
+        preset = self._preset(step, key)
+        if preset is not _MISSING:
+            return self._record(step, key, question, list(options), suggested, preset, reason, "person")
+        return self._record(step, key, question, list(options), suggested, suggested, reason, "auto")
+
     def record_workflow(self, step: str, key: str, question: str, choice: Any, reason: str = "") -> Any:
         """A fork already settled by the saved workflow file."""
         return self._record(step, key, question, [], choice, choice, reason, "workflow")

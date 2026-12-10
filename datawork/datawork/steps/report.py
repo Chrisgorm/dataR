@@ -15,13 +15,12 @@ from ..connectors.base import q
 from ..scale import human
 
 CSS = """
-.viz-root{color-scheme:light;--surface-1:#fff;--surface-2:#f6f6f4;--line:#e3e3df;--text-primary:#191919;
---text-secondary:#666;--series-1:#257de0;--warn:#b35c00;--info:#666;--good:#008a17;
-font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--text-primary);background:var(--surface-1);
-margin:0}
-@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;
---surface-1:#191919;--surface-2:#222;--line:#333;--text-primary:#efefef;--text-secondary:#9c9c9c;--series-1:#338ced;
---warn:#f2a640;--good:#0aac23}}
+.viz-root{color-scheme:light;--surface-1:#E5E7EB;--surface-2:#fff;--line:#D3D7DE;--text-primary:#111;
+--text-secondary:#5A5A5A;--series-1:#257de0;--warn:#b35c00;--info:#5A5A5A;--good:#008a17;
+font:15px/1.5 "Libre Franklin",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--text-primary);
+background:var(--surface-1);margin:0}
+.back{float:right;font:13px "Helvetica Neue",Helvetica,Arial,sans-serif;padding:7px 12px;border:1px solid #878D99;
+border-radius:999px;background:#fff;color:#111;text-decoration:none}
 .wrap{max-width:1100px;margin:0 auto;padding:32px 24px 64px}
 h1{font-size:28px;margin:0 0 4px}h2{font-size:20px;margin:40px 0 12px;padding-top:8px;border-top:1px solid var(--line)}
 h3{font-size:16px;margin:24px 0 8px}.sub{color:var(--text-secondary);margin:0 0 24px;word-break:break-all}
@@ -163,7 +162,7 @@ def build(con: duckdb.DuckDBPyConnection, spec: dict, state: dict, decisions: li
     parts = [f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' "
              f"content='width=device-width,initial-scale=1'><title>{e(spec['name'])}: datawork report</title>"
              f"<style>{CSS}</style></head><body class='viz-root'><div class='wrap'>"]
-    parts.append(f"<h1>{e(spec['name'])}</h1><p class='sub'>{e(redact(spec['source']['uri']))} · "
+    parts.append(f"<a class='back' href='index.html'>All outputs</a><h1>{e(spec['name'])}</h1><p class='sub'>{e(redact(spec['source']['uri']))} · "
                  f"{e(ingest.get('kind', ''))} · <b>{e((mode or '').upper())}</b> mode · "
                  f"{_dt.datetime.now():%Y-%m-%d %H:%M}</p>")
 

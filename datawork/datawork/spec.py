@@ -11,12 +11,12 @@ from typing import Any
 
 import yaml
 
-STEPS = ["ingest", "profile", "clean", "match", "aggregate", "export", "report"]
+STEPS = ["ingest", "profile", "clean", "match", "aggregate", "export", "designs", "report"]
 
 DEFAULTS: dict[str, Any] = {
     "name": "dataset",
     "workdir": None,  # defaults to ./datawork_runs/<name>
-    "source": {"uri": None, "type": "auto", "options": {}},
+    "source": {"uri": None, "type": "auto", "options": {}, "base_dir": None},
     "scale": {
         "mode": None,          # small | big
         "sample_rows": None,   # smoke run: cap rows read
@@ -61,7 +61,10 @@ DEFAULTS: dict[str, Any] = {
         "formats": ["tsv", "parquet", "html"],
         "gzip_tsv": None,        # defaults to True for big
         "partition_by": None,    # big: parquet partition column
+        # output designs, after the site's tools: sankey network map trend table report
+        "designs": ["table", "report"],
     },
+    "designs": {},               # per-design settings, e.g. {"sankey": {"source":..., "target":..., "value":...}}
     "steps": list(STEPS),
 }
 
@@ -110,6 +113,18 @@ def normalize(spec: dict) -> dict:
     return spec
 
 
+def absolutize(uri: str, base: str | None) -> str:
+    """Relative paths in a workflow mean relative to where it was made, not to where it is replayed."""
+    if not base or not uri:
+        return uri
+    for prefix in ("sqlite:///", "duckdb:///"):
+        if uri.startswith(prefix) and not uri[len(prefix):].startswith("/"):
+            return prefix + str(Path(base) / uri[len(prefix):])
+    if "://" in uri or uri.startswith(("sql:", "py:", "/", "~")):
+        return uri
+    return str(Path(base) / uri)
+
+
 def load(path: str | Path) -> dict:
     with open(path) as fh:
         raw = yaml.safe_load(fh) or {}
@@ -130,7 +145,8 @@ def step_hash(spec: dict, step: str) -> str:
         "clean": [spec["clean"]],
         "match": [spec["match"]],
         "aggregate": [spec["aggregate"]],
-        "export": [spec["outputs"]],
+        "export": [{k: v for k, v in spec["outputs"].items() if k != "designs"}],
+        "designs": [spec["outputs"].get("designs"), spec.get("designs")],
         "report": [],
     }[step]
     return hashlib.sha1(json.dumps(deps, sort_keys=True, default=str).encode()).hexdigest()[:12]

@@ -16,6 +16,8 @@ datawork run datawork_runs/grants/workflow.yaml   # replay; Big runs resume
 
 `init --yes` takes every suggestion without asking. `--set key=value`
 answers a fork up front (`--set scale.mode=big --set match.threshold=92`).
+Big or Small is not asked: it is settled from the probe and recorded with
+its reason, and `--set scale.mode=...` overrides it.
 `run --set dotted.key=value` overrides one setting for one run, and the
 override is recorded as a decision.
 
@@ -43,7 +45,7 @@ all appear in the report's Decisions table and in `decisions.json`.
 | step | fork | suggestion comes from |
 |---|---|---|
 | connect | which table / config / DataFrame; run this notebook's code? | what the source lists |
-| **scale** | **Big or Small** | rows (2M line), size against RAM (a quarter), or unknown size (paged API, stream) → Big |
+| scale | Big or Small (settled, not asked) | rows (2M line), size against RAM (a quarter), or unknown size (paged API, stream) → Big |
 | scale | smoke run: cap the rows? | Big: 100,000 first; Small: everything |
 | scale | memory before spilling to disk | half of RAM (Big) |
 | ingest | (tolerant CSV parsing) | bad rows set aside, counted, exported |
@@ -59,7 +61,8 @@ all appear in the report's Decisions table and in `decisions.json`.
 | match | keep names a whole word apart separate (word guard) | yes: `... of Ohio` vs `... of Iowa` scores 91 |
 | match | blocking columns | Big: a geography column, else first word of the name |
 | aggregate | group by; measures; rank measure; trend column and grain | categories with 2–50 values; numeric non-ID columns; the date span |
-| export | formats; Parquet partition column | TSV + Parquet + HTML; Big: first group-by column |
+| export | data file formats; Parquet partition column | TSV + Parquet; Big: first group-by column |
+| designs | which output designs (below), and for each its columns | what the data can carry: a from/to pair, a state column, two years of dates |
 
 ### Big vs Small
 
@@ -90,11 +93,30 @@ LLM, earns its cost.
   URI (a master list, the way the IRS BMF is for 990tools) → `ref_key`,
   `ref_name`, `unmatched.tsv`.
 
-## Outputs
+## Output designs
+
+Each design follows a tool already on datarepublican.com and is a page that
+opens from disk. `index.html` links the ones a run made.
+
+| design | follows | drawn when | files |
+|---|---|---|---|
+| `sankey` | Charity explorer, Show Don't Tell | a from column and a to column (a payer and a payee, or a category and a name), sized by a measure | `sankey.html`; `sankey.json` in Show Don't Tell's schema, with an "Open in Show Don't Tell" link when it fits the builder's 24,000-character share URL |
+| `network` | EA explorer, DSA explorer | a from column and a to column | `network.html` (Cytoscape, searchable, click for neighbors); `nodes.csv` and `edges.csv` in the EA explorer's columns |
+| `map` | the early-vote and migration maps | a column of US states (codes or names) | `map.html`: one equal tile per state, shaded from zero |
+| `trend` | the early-vote trackers ("against the same point in 2022 and 2024") | a date column covering two or more years | `trend.html`: running totals by day of year, a line per year, and each year read at the latest date |
+| `table` | Principal officer search, Federal grant search | always | `table.html`: search, sort, download the filtered rows (first 50,000 rows) |
+| `report` | — | always | `report.html` (below) |
+
+The pages carry the site's look (fog ground, white panels, near-black chrome,
+color only on data). Cytoscape is the site's own copy, inlined from
+`assets/js/` when datawork runs inside this repo and loaded from the site
+otherwise, so it is never vendored twice.
+
+## Data files
 
 In `<workdir>/out/`:
 
-- `report.html`: one self-contained file. Decisions, pipeline timings,
+- `report.html`: the run report, one self-contained file. Decisions, pipeline timings,
   quality flags, per-column profile with histograms, totals, breakdown
   charts, the trend, matching results and the review queue, the cleaning SQL.
 - `enriched.tsv` / `.parquet`: every cleaned row, plus `entity_id` or
@@ -113,9 +135,15 @@ In `<workdir>/out/`:
   steps lack one.
 - Geocoding and enrichment steps (990tools' geolocate trilogy).
 - A browser UI over the same engine.
+- County-level maps (the early-vote maps are counties): needs county geometry
+  and a FIPS column.
 
 ## Traps
 
+- **Relative paths resolve against where the workflow was made.** `init`
+  records `source.base_dir`; file and database paths are joined to it, and
+  `sql:` sources get it as DuckDB's `file_search_path`, so a replay from
+  another directory reads the same files.
 - **Fetch every result.** DuckDB 2 keeps a result open until it has been
   fetched to the end and refuses other work on the connection until then, so
   `fetchone()` on a query leaves the connection unusable. This code uses

@@ -20,6 +20,7 @@ from . import spec as specmod
 from .connectors import Context, resolve
 from .connectors.base import q
 from .scale import total_ram
+from . import designs
 from .steps import aggregate, clean, export, match, profile, report
 
 
@@ -56,6 +57,10 @@ class Run:
             con = duckdb.connect(":memory:")
         if sc.get("threads"):
             con.execute(f"SET threads = {int(sc['threads'])}")
+        base = self.spec["source"].get("base_dir")
+        if base:
+            # sql: sources name files relative to where the workflow was made
+            con.execute(f"SET file_search_path = '{base}'")
         return con
 
     def context(self, asker=None) -> Context:
@@ -65,8 +70,8 @@ class Run:
 
     def connector(self):
         src = self.spec["source"]
-        return resolve(specmod.expand_env(src["uri"]), specmod.expand_env(src.get("options") or {}),
-                       src.get("type", "auto"))
+        uri = specmod.absolutize(specmod.expand_env(src["uri"]), src.get("base_dir"))
+        return resolve(uri, specmod.expand_env(src.get("options") or {}), src.get("type", "auto"))
 
     def save(self) -> None:
         self.state_path.write_text(json.dumps(self.state, indent=1, default=str))
@@ -118,8 +123,8 @@ class Run:
             return match.dedupe(self.con, m, self.mode)
         if m["mode"] == "reference":
             ref = m.get("reference") or {}
-            rconn = resolve(specmod.expand_env(ref["uri"]), specmod.expand_env(ref.get("options") or {}),
-                            ref.get("type", "auto"))
+            rconn = resolve(specmod.absolutize(specmod.expand_env(ref["uri"]), self.spec["source"].get("base_dir")),
+                            specmod.expand_env(ref.get("options") or {}), ref.get("type", "auto"))
             ctx = self.context()
             ctx.sample_rows = None
             n = rconn.load(self.con, "reference", ctx)
@@ -133,10 +138,22 @@ class Run:
     def step_export(self) -> dict:
         return export.run(self.con, self.spec["outputs"], self.mode, self.state)
 
+    def step_designs(self) -> dict:
+        out = Path(self.spec["outputs"]["dir"])
+        out.mkdir(parents=True, exist_ok=True)
+        return {"made": designs.render(self.con, self.spec, self.state, out)}
+
     def step_report(self) -> dict:
-        if "html" not in (self.spec["outputs"].get("formats") or []):
-            return {"skipped": "html not in outputs.formats"}
-        return report.run(self.con, self.spec, self.state, self.decisions)
+        out = Path(self.spec["outputs"]["dir"])
+        made = ((self.state["steps"].get("designs") or {}).get("stats") or {}).get("made") or {}
+        wants = self.spec["outputs"].get("designs") or []
+        stats = {}
+        if "report" in wants:
+            stats = report.run(self.con, self.spec, self.state, self.decisions)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "index.html").write_text(designs.index_page(self.spec, made, bool(stats)))
+        stats["index"] = str(out / "index.html")
+        return stats
 
     # -- driver ---------------------------------------------------------------
     def run(self, start: str | None = None, stop: str | None = None, force: bool = False) -> dict:
@@ -197,8 +214,11 @@ def _summary(name: str, s: dict) -> str:
         return f"{len(s['tables'])} summary tables"
     if name == "export":
         return f"{sum(len(v) for v in s['files'].values())} files in {s['dir']}"
+    if name == "designs":
+        parts = [f"{k}{' (failed: ' + v['error'] + ')' if 'error' in v else ''}" for k, v in s["made"].items()]
+        return ", ".join(parts) or "none chosen"
     if name == "report":
-        return f"{s['path']} ({s['human']})"
+        return f"{s['index']}" + (f" and {s['path']} ({s['human']})" if s.get("path") else "")
     return ""
 
 

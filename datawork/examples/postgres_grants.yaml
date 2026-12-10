@@ -22,3 +22,9 @@ aggregate:
   rank_measure: amount
   time_column: award_date
   time_grain: year
+outputs:
+  designs: [sankey, map, trend, table, report]
+designs:
+  sankey: {source: program, target: ref_name, value: amount, top_n: 12}
+  map: {column: recipient_state, value: amount}
+  trend: {column: award_date, value: amount}
