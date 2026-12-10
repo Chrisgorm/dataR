@@ -6,6 +6,7 @@
 #   ./run_pipeline.sh --from xml --to match   # a range of steps
 #   ./run_pipeline.sh --list                  # print the step order
 #   ./run_pipeline.sh --website               # also rebuild /browse data
+#   ./run_pipeline.sh --release               # then package a release (make_release.py)
 #
 # Locations come from config.env (see config.env.example), else ~/irs990_data.
 # Each step runs as its own process, so a crash or OOM in one step leaves the
@@ -23,10 +24,11 @@ TO=""
 MAX_FILES=""
 WORKERS=""
 WEBSITE=0
+RELEASE=0
 DRY_RUN=0
 EXTRA=()
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -37,6 +39,7 @@ while [ $# -gt 0 ]; do
     --max-files) MAX_FILES="$2"; shift 2 ;;
     --workers)   WORKERS="$2"; shift 2 ;;
     --website)   WEBSITE=1; shift ;;
+    --release)   RELEASE=1; shift ;;
     --dry-run)   DRY_RUN=1; shift ;;
     --list)      FROM="__list__"; shift ;;
     -h|--help)   usage; exit 0 ;;
@@ -105,6 +108,15 @@ if [ "$WEBSITE" = 1 ]; then
     echo "    $PYTHON export_browse_band.py --db-path $IRS990_DB_PATH"
   else
     "$PYTHON" -u export_browse_band.py --db-path "$IRS990_DB_PATH" 2>&1 | tee -a "$LOG"
+  fi
+fi
+
+if [ "$RELEASE" = 1 ]; then
+  echo "--- release: tax years $START_YEAR-$END_YEAR" | tee -a "$LOG"
+  if [ "$DRY_RUN" = 1 ]; then
+    echo "    $PYTHON make_release.py --years $START_YEAR $END_YEAR"
+  else
+    "$PYTHON" -u make_release.py --years "$START_YEAR" "$END_YEAR" 2>&1 | tee -a "$LOG"
   fi
 fi
 

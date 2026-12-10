@@ -362,6 +362,10 @@ class XMLProcessor(BaseProcessor):
             parser = BaseParser.create_parser(form_type)
             if parser:
                 parser.parse_form(root, filename, {}, context, cached_charity=charity)
+                # The grant parsers do not know the charity; the context holds one filing.
+                for grant in context.getObjectsByType('grant'):
+                    if not grant.charity_id:
+                        grant.charity_id = charity.id
             else:
                 if not global_config.is_quiet():
                     log_info(f"Unsupported form type {form_type} in {filename}")

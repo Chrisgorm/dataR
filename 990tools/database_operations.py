@@ -274,6 +274,7 @@ class DuckDBPool:
             try:
                 result = self.write_conn.execute("SELECT table_name FROM duckdb_tables() WHERE table_name='Charities'").fetchone()
                 if result:
+                    self._migrate_schema()
                     return  # Schema already exists
             except duckdb.CatalogException:
                 pass  # Table doesn't exist, continue with schema creation
@@ -291,6 +292,21 @@ class DuckDBPool:
             except Exception as e:
                 log_error(f"Failed to initialize DuckDB database schema: {e}")
                 raise
+
+    # Columns added after databases already existed. CREATE TABLE IF NOT EXISTS
+    # leaves an existing table alone, so they have to be added here as well.
+    SCHEMA_MIGRATIONS = (
+        "ALTER TABLE Grants ADD COLUMN IF NOT EXISTS charity_id UUID",
+        "ALTER TABLE Grants ADD COLUMN IF NOT EXISTS recipient_ein_backfilled VARCHAR",
+        "ALTER TABLE Grants ADD COLUMN IF NOT EXISTS recipient_ein_source VARCHAR",
+        "ALTER TABLE Grants ADD COLUMN IF NOT EXISTS recipient_ein_filed VARCHAR",
+        "ALTER TABLE Grants ADD COLUMN IF NOT EXISTS recipient_ein_match VARCHAR",
+    )
+
+    def _migrate_schema(self):
+        for sql in self.SCHEMA_MIGRATIONS:
+            self.write_conn.execute(sql)
+        self.write_conn.commit()
         
 
 

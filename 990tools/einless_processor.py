@@ -309,6 +309,9 @@ class EinlessProcessor:
             conn.execute(
                 "ALTER TABLE Grants ADD COLUMN IF NOT EXISTS recipient_ein_backfilled VARCHAR;"
             )
+            conn.execute(
+                "ALTER TABLE Grants ADD COLUMN IF NOT EXISTS recipient_ein_source VARCHAR;"
+            )
 
     def _unresolved_grantee_names(self) -> List[str]:
         rows = self.db_ops.execute_query(
@@ -403,7 +406,8 @@ class EinlessProcessor:
             conn.execute(
                 f"""
                 UPDATE Grants g
-                SET recipient_ein_backfilled = r.resolved_ein
+                SET recipient_ein_backfilled = r.resolved_ein,
+                    recipient_ein_source = 'phonebook'
                 FROM einless_resolutions r
                 WHERE g.grantee_name = r.grantee_name
                   AND {unresolved_filter}

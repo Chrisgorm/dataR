@@ -78,10 +78,11 @@ def main() -> int:
         print("Dry-run. Pass --apply to UPDATE recipient_ein_backfilled.")
         return 0
 
+    con.execute("ALTER TABLE Grants ADD COLUMN IF NOT EXISTS recipient_ein_source VARCHAR")
     con.execute(
         """
         UPDATE Grants g
-        SET recipient_ein_backfilled = u.ein
+        SET recipient_ein_backfilled = u.ein, recipient_ein_source = 'gin'
         FROM gin_unique u
         WHERE g.recipient_ein = u.gin
           AND g.recipient_ein LIKE '70%'
