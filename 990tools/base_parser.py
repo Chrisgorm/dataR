@@ -10,7 +10,8 @@ import sys
 from lxml import etree  # type: ignore
 from io import BytesIO
 from nameparser import HumanName
-from parse_utils import parse_int_field, parse_string_field, clean_name, MONEY_PATTERN, parse_float_field, parse_name_fast, split_zip_code
+from parse_utils import parse_int_field, parse_string_field, clean_name, parse_name_fast, split_zip_code, first_amount, record_amount, officer_entry
+from money import read_element, MISSING
 from models import Charity, Officer, Grant, Contractor, PoliticalContribution, Address
 from typing import Optional, List, Tuple, Dict, Any, Callable
 from logging_utils import log_info, log_error, log_debug, log_warning
@@ -100,31 +101,10 @@ class BaseParser:
             if comp_elem is None:
                 comp_elem = elem.find("ReportableCompFromOrgAmt")
 
-            if name_elem is not None and comp_elem is not None:
-                name_text = name_elem.text.strip()
-                try:
-                    comp_value = int(float(comp_elem.text.strip().replace(',', '')))
-                    if comp_value > 0:
-                        cleaned_name = clean_name(name_text)
-                        first_name, last_name = parse_name_fast(cleaned_name)
-
-                        officer_entries.append({
-                            "first_name": first_name,
-                            "last_name": last_name,
-                            "full_name": name_text,  # Store original name for photo lookup
-                            "amount": comp_value,
-                            "ein": charity.ein,
-                            "charity_name": charity.filer_name or 'Unknown',
-                            "tax_year": charity.tax_year,
-                            "element": elem  # Store element for address parsing
-                        })
-                        total += comp_value
-
-                        if not global_config.is_quiet():
-                            log_info("Parsed officer {0} {1} compensation: ${2} for EIN {3} in {4}",
-                                      first_name, last_name, comp_value, charity.ein, xml_filename)
-                except (ValueError, AttributeError):
-                    continue
+            entry = officer_entry(name_elem, comp_elem, elem, charity)
+            if entry is not None:
+                officer_entries.append(entry)
+                total += entry["amount"] or 0
 
         return total, officer_entries
 
@@ -177,13 +157,9 @@ class BaseParser:
         # Get all conference elements in one query
         conference_elements: List[etree._Element] = CONFERENCES_UNION_XPATH(root)
 
-        # Return the first valid element's text as integer
-        for elem in conference_elements:
-            if elem.text and elem.text.strip():
-                try:
-                    return int(elem.text.strip())
-                except ValueError:
-                    continue
+        value, found = first_amount(conference_elements, context, field)
+        if found:
+            return value
 
         # Fallback to original method if union fails
         try:
@@ -211,13 +187,9 @@ class BaseParser:
         # Get all receipt elements in one query
         receipt_elements: List[etree._Element] = RECEIPT_UNION_XPATH(root)
 
-        # Return the first valid element's text as integer
-        for elem in receipt_elements:
-            if elem.text and elem.text.strip():
-                try:
-                    return int(elem.text.strip())
-                except ValueError:
-                    continue
+        value, found = first_amount(receipt_elements, context, "receipt")
+        if found:
+            return value
 
         # Fallback to original method if union fails
         xpaths_for_form = self.get_xpaths_for_form(form_type)
@@ -273,13 +245,9 @@ class BaseParser:
         # Get all total expenses elements in one query
         exp_elements: List[etree._Element] = TOTAL_EXP_UNION_XPATH(root)
 
-        # Return the first valid element's text as integer
-        for elem in exp_elements:
-            if elem.text and elem.text.strip():
-                try:
-                    return int(elem.text.strip())
-                except ValueError:
-                    continue
+        value, found = first_amount(exp_elements, context, field)
+        if found:
+            return value
 
         # Fallback to original method if union fails
         xpaths_for_form = self.get_xpaths_for_form(form_type)
@@ -303,13 +271,9 @@ class BaseParser:
         # Get all program expenses elements in one query
         prog_elements: List[etree._Element] = PROG_EXP_UNION_XPATH(root)
 
-        # Return the first valid element's text as integer
-        for elem in prog_elements:
-            if elem.text and elem.text.strip():
-                try:
-                    return int(elem.text.strip())
-                except ValueError:
-                    continue
+        value, found = first_amount(prog_elements, context, field)
+        if found:
+            return value
 
         # Fallback to original method if union fails
         xpaths_for_form = self.get_xpaths_for_form(form_type)
@@ -333,13 +297,9 @@ class BaseParser:
         # Get all total assets elements in one query
         assets_elements: List[etree._Element] = TOTAL_ASSETS_UNION_XPATH(root)
 
-        # Return the first valid element's text as integer
-        for elem in assets_elements:
-            if elem.text and elem.text.strip():
-                try:
-                    return int(elem.text.strip())
-                except ValueError:
-                    continue
+        value, found = first_amount(assets_elements, context, field)
+        if found:
+            return value
 
         # Fallback to original method if union fails
         xpaths_for_form = self.get_xpaths_for_form(form_type)
@@ -420,11 +380,14 @@ class BaseParser:
 
         # Process each grant element
         for grant_elem in grant_elements:
+            # The 990-PF union match is the whole Part XV section; its amount is the total,
+            # and its grants are read by Parser990PF.parse_grants_to_others.
+            if grant_elem.tag.endswith('SupplementaryInformationGrp'):
+                continue
             name_elements: List[etree._Element] = GRANT_NAME_UNION_XPATH(grant_elem)
             amount_elements: List[etree._Element] = GRANT_AMOUNT_UNION_XPATH(grant_elem)
 
             grant_name: Optional[str] = None
-            grant_amount: Optional[int] = None
             recipient_ein_elem = GRANT_UNION_EIN_XPATHS(grant_elem)  # Get recipient EIN element using union XPath
             recipient_ein = None
             if recipient_ein_elem is not None:
@@ -439,26 +402,27 @@ class BaseParser:
                     grant_name = name_elem.text.strip()
                     break
 
-            # Get first valid amount
+            # Every grant row in the filing is kept; an unreadable amount is NULL plus a review row.
+            amount_reading = None
             for amt_elem in amount_elements:
-                if amt_elem.text and amt_elem.text.strip():
-                    try:
-                        grant_amount = int(amt_elem.text.strip())
-                        break
-                    except ValueError:
-                        continue
+                reading = read_element(amt_elem)
+                if amount_reading is None or (amount_reading.value is None and reading.value is not None):
+                    amount_reading = reading
+            if amount_reading is None:
+                amount_reading = read_element(None)
 
-            # Create grant if we have valid data
-            if grant_name and grant_amount is not None:
+            if grant_name or recipient_ein or amount_reading.status != MISSING:
                 from models import Grant
                 grant = Grant.create_for_charity(
                     charity,
-                    grant_name,
-                    recipient_ein,  # recipient_ein
-                    grant_amount,
+                    grant_name or "",
+                    recipient_ein,
+                    amount_reading.value,
                     charity.tax_year if charity else 0
                 )
                 context.addObjectToDatabase(grant)
+                grant.set_id_if_needed()
+                record_amount(context, amount_reading, 'grant', 'grant_amt', grant.grant_id, charity)
 
         # Fallback to original method if no grants found via union
         if not grant_elements:
@@ -476,7 +440,7 @@ class BaseParser:
     ) -> None:
         """Parse Schedule C (Political Contributions) - optimized to skip if no Schedule C exists"""
         # Quick check: if no Schedule C element exists, skip entirely
-        schedule_c_check = etree.XPath(".//irs:ScheduleC", namespaces={'irs': 'http://www.irs.gov/efile'})
+        schedule_c_check = etree.XPath(".//irs:IRS990ScheduleC", namespaces={'irs': 'http://www.irs.gov/efile'})
         if not schedule_c_check(root):
             return  # No Schedule C, nothing to parse
 
@@ -532,39 +496,31 @@ class BaseParser:
             if comp_elem is None:
                 comp_elem = contractor_elem.find("CompensationAmt")
 
-            if name_elem is not None and comp_elem is not None:
-                name_text = name_elem.text.strip() if name_elem.text else None
-                comp_text = comp_elem.text.strip() if comp_elem.text else None
+            name_text = (name_elem.text or "").strip() if name_elem is not None else ""
+            if not name_text:
+                continue
+            reading = read_element(comp_elem)
+            from models import Contractor
+            contractor = Contractor(
+                name=name_text,
+                amount=reading.value,
+                tax_year=charity_obj.tax_year,
+                charity_id=charity_obj.id
+            )
+            context.addObjectToDatabase(contractor)
+            contractor.set_id_if_needed()
+            record_amount(context, reading, 'contractor', 'amount', contractor.contractor_id, charity_obj)
 
-                if name_text and comp_text:
-                    try:
-                        comp_value = int(float(comp_text.replace(',', '')))
-                        if comp_value > 0:
-                            from models import Contractor
-                            contractor = Contractor(
-                                name=name_text,
-                                amount=comp_value,
-                                tax_year=charity_obj.tax_year,
-                                charity_id=charity_obj.id
-                            )
-                            context.addObjectToDatabase(contractor)
+            contractor_address = contractor.build_address(
+                address_line1=self._extract_contractor_address_line1(contractor_elem),
+                address_line2=self._extract_contractor_address_line2(contractor_elem),
+                city=self._extract_contractor_city(contractor_elem),
+                state=self._extract_contractor_state(contractor_elem),
+                zip_code=self._extract_contractor_zip(contractor_elem)
+            )
+            if contractor_address:
+                context.addObjectToDatabase(contractor_address)
 
-                            # Parse contractor address if available
-                            contractor_address = contractor.build_address(
-                                address_line1=self._extract_contractor_address_line1(contractor_elem),
-                                address_line2=self._extract_contractor_address_line2(contractor_elem),
-                                city=self._extract_contractor_city(contractor_elem),
-                                state=self._extract_contractor_state(contractor_elem),
-                                zip_code=self._extract_contractor_zip(contractor_elem)
-                            )
-                            if contractor_address:
-                                context.addObjectToDatabase(contractor_address)
-
-                            if not global_config.is_quiet():
-                                log_info("Parsed contractor {0} compensation: ${1} for EIN {2} in {3}",
-                                          name_text, comp_value, charity_obj.ein, xml_filename)
-                    except (ValueError, AttributeError):
-                        continue
     def parse_address(
         self,
         root: etree._Element,
@@ -908,15 +864,19 @@ class BaseParser:
             self.XPATHS = xpaths_for_form
 
             # Calculate percentages
-            data["comp_pct"] = self.calculate_percentage(data["officer_comp"], data["total_exp"])
-            data["travel_pct"] = self.calculate_percentage(data["travel"], data["total_exp"])
-            data["conferences_pct"] = self.calculate_percentage(data.get("conferences", 0), data["total_exp"])
-            data["grants_pct"] = self.calculate_percentage(data["grants_to_others"], data["total_exp"])
-            data["foreign_expenses_pct"] = self.calculate_percentage(data.get("foreign_expenses", 0), data["total_exp"])
-            data["grift_ratio"] = self.calculate_percentage(data["officer_comp"] + data["travel"] + data.get("conferences", 0), data["total_exp"])
+            # Stored amounts stay NULL when unreadable; for ratios a missing line counts as 0,
+            # which is how e-file reports an empty line.
+            n = lambda k: data.get(k) or 0
+            data["comp_pct"] = self.calculate_percentage(n("officer_comp"), data["total_exp"])
+            data["travel_pct"] = self.calculate_percentage(n("travel"), data["total_exp"])
+            data["conferences_pct"] = self.calculate_percentage(n("conferences"), data["total_exp"])
+            data["grants_pct"] = self.calculate_percentage(n("grants_to_others"), data["total_exp"])
+            data["foreign_expenses_pct"] = self.calculate_percentage(n("foreign_expenses"), data["total_exp"])
+            data["grift_ratio"] = self.calculate_percentage(n("officer_comp") + n("travel") + n("conferences"), data["total_exp"])
 
             # Set common fields
-            data["denominator"] = data["total_assets"] + data["receipt"]
+            # Every _pct above divides by total_exp; percentile_calculator.py uses the same formula.
+            data["denominator"] = data["total_exp"]
             data["comp_ptile"] = None
             data["travel_ptile"] = None
             data["conferences_ptile"] = None
@@ -983,6 +943,8 @@ class BaseParser:
                     charity_id=charity.id
                 )
                 context.addObjectToDatabase(officer)
+                officer.set_id_if_needed()
+                record_amount(context, entry["reading"], 'officer', 'compensation', officer.officer_id, charity)
 
                 # Parse officer address if available
                 officer_address = officer.build_address(

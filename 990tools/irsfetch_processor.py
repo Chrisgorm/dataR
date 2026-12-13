@@ -141,68 +141,21 @@ class IRSFetchConsumer(BaseConsumer):
         return True
 
     def _download_urls(self, urls: List[str], dest_folder: str) -> bool:
-        """Download a list of URLs using curl (reliable, with retries).
-
-        Treats missing, zero-byte, and tiny stub files as not present so a
-        failed partial (or empty 200) never blocks re-download forever.
-        """
-        # IRS monthly TEOS zips are typically tens–hundreds of MB; anything
-        # under this is almost certainly a stub / failed write.
-        MIN_VALID_ZIP_BYTES = 1024
-
-        downloaded = 0
+        """Download each URL with download_zip. Tries them all, then reports failure if any failed."""
+        from download_utils import download_zip
+        ok = True
         for url in urls:
             if self.exit_processing:
                 return False
-            filename = url.split('/')[-1]
-            dest_path = os.path.join(dest_folder, filename)
-            if os.path.exists(dest_path):
-                try:
-                    size = os.path.getsize(dest_path)
-                except OSError:
-                    size = 0
-                if size >= MIN_VALID_ZIP_BYTES:
-                    log_info(f"Skipping {filename} - already exists ({size:,} bytes)")
-                    continue
-                log_warning(
-                    f"Removing bogus {filename} ({size} bytes) before re-download"
-                )
-                try:
-                    os.unlink(dest_path)
-                except OSError as e:
-                    log_error(f"Could not remove bogus {dest_path}: {e}")
-                    return False
-
-            # Use curl with retries, follow redirects, fail on error.
-            # max-time is per-attempt; large monthly zips can exceed 5 minutes.
-            cmd = [
-                "curl", "-L", "--fail", "--retry", "3", "--retry-delay", "5",
-                "--connect-timeout", "30", "--max-time", "1800",
-                "-o", dest_path, url
-            ]
-            try:
-                subprocess.run(cmd, check=True, capture_output=True, text=True)
-                try:
-                    size = os.path.getsize(dest_path)
-                except OSError:
-                    size = 0
-                if size < MIN_VALID_ZIP_BYTES:
-                    log_error(
-                        f"Downloaded {filename} is bogus ({size} bytes) — removing"
-                    )
-                    if os.path.exists(dest_path):
-                        os.unlink(dest_path)
-                    return False
-                log_info(f"Downloaded {filename} ({size:,} bytes)")
-                downloaded += 1
-            except subprocess.CalledProcessError as e:
-                log_error(f"Failed to download {url}: {e.stderr}")
-                if os.path.exists(dest_path):
-                    os.unlink(dest_path)  # clean partial file
-                return False
-
-        self.downloaded_zips += downloaded
-        return True
+            dest = Path(dest_folder) / url.split('/')[-1]
+            existed = dest.exists()
+            if download_zip(url, dest):
+                if not existed:
+                    self.downloaded_zips += 1
+            else:
+                log_error(f"Failed to download {url}")
+                ok = False
+        return ok
 
     def _recompress_zips(self, zips_dir: str):
         """Recompress ZIP files to standard format using 7z and zip"""

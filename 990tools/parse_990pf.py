@@ -3,7 +3,8 @@ import sys
 
 from lxml import etree  # type: ignore
 from io import BytesIO
-from parse_utils import parse_int_field, parse_string_field, clean_name, MONEY_PATTERN, parse_float_field, parse_name_fast, split_zip_code
+from parse_utils import parse_int_field, parse_string_field, clean_name, parse_name_fast, split_zip_code, officer_entry, record_amount
+from money import read_element, MISSING, AmountReading, KEYWORD_MATCH
 from xpaths_990pf import XPATHS_990PF, NAMESPACES
 from models import Charity, Officer, Grant, Contractor, PoliticalContribution, Address
 from typing import Optional, List, Tuple, Dict, Any, Callable
@@ -46,10 +47,6 @@ class Parser990PF(BaseParser):
         data["domestic_misrep_flag"] = False
         return data
 
-    def parse_travel(self, root, field, namespaces, xml_filename, context, xpath_cache, form_type, xpath_match_stats=None, charity=None):
-        """Parse travel expenses - 990PF doesn't have TravelGrp"""
-        return 0
-
     def parse_officer_comp(
         self,
         root: etree._Element,
@@ -91,31 +88,10 @@ class Parser990PF(BaseParser):
             if comp_elem is None:
                 comp_elem = elem.find("CompensationAmt")
 
-            if name_elem is not None and comp_elem is not None:
-                name_text = name_elem.text.strip()
-                try:
-                    comp_value = int(float(comp_elem.text.strip().replace(',', '')))
-                    if comp_value > 0:
-                        cleaned_name = clean_name(name_text)
-                        first_name, last_name = parse_name_fast(cleaned_name)
-
-                        officer_entries.append({
-                            "first_name": first_name,
-                            "last_name": last_name,
-                            "full_name": name_text,  # Store original name for photo lookup
-                            "amount": comp_value,
-                            "ein": charity.ein,
-                            "charity_name": charity.filer_name or 'Unknown',
-                            "tax_year": charity.tax_year,
-                            "element": elem  # Store element for address parsing
-                        })
-                        total += comp_value
-
-                        if not global_config.is_quiet():
-                            log_info("Parsed officer {0} {1} compensation: ${2} for EIN {3} in {4}",
-                                      first_name, last_name, comp_value, charity.ein, xml_filename)
-                except (ValueError, AttributeError):
-                    continue
+            entry = officer_entry(name_elem, comp_elem, elem, charity)
+            if entry is not None:
+                officer_entries.append(entry)
+                total += entry["amount"] or 0
 
         return total, officer_entries
 
@@ -187,17 +163,14 @@ class Parser990PF(BaseParser):
 
         for entry in grant_elements:
             # Parse grant amount
-            amt_elem = entry.find("irs:Amt", namespaces=NAMESPACES)
-            grant_amount = 0
-            if amt_elem is not None and amt_elem.text:
-                try:
-                    grant_amount = int(float((amt_elem.text or "").replace(',', '')))
-                except (ValueError, AttributeError):
-                    pass
+            amount_reading = read_element(entry.find("irs:Amt", namespaces=NAMESPACES))
+            grant_amount = amount_reading.value
 
             # Parse recipient information
             recipient_name_elem = entry.find("irs:RecipientBusinessName/irs:BusinessNameLine1Txt", namespaces=NAMESPACES)
             recipient_name = ""
+            if recipient_name_elem is None or not (recipient_name_elem.text or "").strip():
+                recipient_name_elem = entry.find("irs:RecipientPersonNm", namespaces=NAMESPACES)
             if recipient_name_elem is not None and recipient_name_elem.text:
                 recipient_name = recipient_name_elem.text.strip()
 
@@ -228,7 +201,7 @@ class Parser990PF(BaseParser):
             if zip_elem is not None and zip_elem.text:
                 zip_code = zip_elem.text.strip()
 
-            if grant_amount > 0 and recipient_name:
+            if recipient_name or recipient_ein or amount_reading.status != MISSING:
                 # Create Grant object
                 grant = Grant(
                     filer_ein=charity.ein if charity else "",
@@ -240,6 +213,7 @@ class Parser990PF(BaseParser):
                 )
                 grant.prep_for_insert()
                 context.addObjectToDatabase(grant)
+                record_amount(context, amount_reading, 'grant', 'grant_amt', grant.grant_id, charity)
 
                 # Create address for grant recipient if no EIN (common in 990PF)
                 if not recipient_ein and (address_line1 or city or state or zip_code):
@@ -251,7 +225,7 @@ class Parser990PF(BaseParser):
                     )
                     context.addObjectToDatabase(address)
 
-                total += grant_amount
+                total += grant_amount or 0
 
         debug_eins = {"271414646", "520851555", "471203726", "464284638", "592965108", "486289145", "650869895"}
         ein = charity.ein if charity else 'Unknown'
@@ -265,35 +239,30 @@ class Parser990PF(BaseParser):
                                 ein, charity.filer_name if charity else 'Unknown', xml_filename, child_tags)
         return total
 
-    def parse_travel_990pf(self, root, field, namespaces, xml_filename, context, xpath_cache, xpath_match_stats=None):
-        total = 0
+    def _other_expenses_to_review(self, root, words, field, context):
+        """Other Expenses schedule lines whose description mentions `words` go to review, every line
+        once. Form 990-PF has no travel or conference line, and words such as MEETING also match
+        board fees, so these are not added into travel_amt or conferences_amt."""
+        seen = []
         for xpath in XPATHS_990PF["schedule_expenses"]:
-            expense_elem = parse_string_field(root, XPATHS_990PF, "schedule_expenses", namespaces, xml_filename, context, xpath_cache, xpath_match_stats=xpath_match_stats, default=None, return_element=True)
-            if expense_elem is not None:
-                desc = parse_string_field(expense_elem, XPATHS_990PF, "expense_desc", namespaces, xml_filename, context, xpath_cache, xpath_match_stats=xpath_match_stats, default=None)
-                amount = parse_int_field(expense_elem, XPATHS_990PF, "expense_value", namespaces, xml_filename, context, xpath_cache, xpath_match_stats=xpath_match_stats)
-                if desc is not None:
-                    desc_text = (desc or "").upper()
-                    if "TRAVEL" in desc_text:
-                        total += amount
-                        log_info("Parsed travel_amt ${} from OtherExpensesSchedule in {}",
-                                  amount, xml_filename)
-        return total
+            for line in xpath(root):
+                if line in seen:
+                    continue
+                seen.append(line)
+                desc = next((d.text for d in line.findall("irs:Desc", NAMESPACES) if d.text), None)
+                if not desc or not any(w in desc.upper() for w in words):
+                    continue
+                amount_elem = next(iter(line.findall("irs:RevenueAndExpensesPerBooksAmt", NAMESPACES)), None)
+                reading = read_element(amount_elem)
+                record_amount(context, AmountReading(f"{desc}: {reading.raw}", reading.value, KEYWORD_MATCH),
+                              'charity', field)
+        return 0
 
-    def parse_conferences_990pf(self, root, field, namespaces, xml_filename, context, xpath_cache, xpath_match_stats=None):
-        total = 0
-        for xpath in XPATHS_990PF["schedule_expenses"]:
-            expense_elem = parse_string_field(root, XPATHS_990PF, "schedule_expenses", namespaces, xml_filename, context, xpath_cache, xpath_match_stats=xpath_match_stats, default=None, return_element=True)
-            if expense_elem is not None:
-                desc = parse_string_field(expense_elem, XPATHS_990PF, "expense_desc", namespaces, xml_filename, context, xpath_cache, xpath_match_stats=xpath_match_stats, default=None)
-                amount = parse_int_field(expense_elem, XPATHS_990PF, "expense_value", namespaces, xml_filename, context, xpath_cache, xpath_match_stats=xpath_match_stats)
-                if desc is not None:
-                    desc_text = (desc or "").upper()
-                    if "CONFERENCE" in desc_text or "MEETING" in desc_text:
-                        total += amount
-                        log_info("Parsed conferences_amt ${} from OtherExpensesSchedule in {}",
-                                  amount, xml_filename)
-        return total
+    def parse_travel(self, root, field, namespaces, xml_filename, context, xpath_cache, form_type, xpath_match_stats=None, charity=None):
+        return self._other_expenses_to_review(root, ("TRAVEL",), field, context)
+
+    def parse_conferences(self, root, field, namespaces, xml_filename, context, xpath_cache, form_type, xpath_match_stats=None, charity=None):
+        return self._other_expenses_to_review(root, ("CONFERENCE", "MEETING"), field, context)
 
     def parse_receipt_990pf(self, root, field, namespaces, xml_filename, context, xpath_cache, xpath_match_stats=None):
         return parse_int_field(root, XPATHS_990PF, field, namespaces, xml_filename, context, xpath_cache, xpath_match_stats=xpath_match_stats)

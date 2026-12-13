@@ -5,7 +5,8 @@ from lxml import etree  # type: ignore
 from io import BytesIO
 import re
 from nameparser import HumanName
-from parse_utils import parse_int_field, parse_string_field, clean_name, MONEY_PATTERN, parse_float_field, parse_name_fast
+from parse_utils import parse_int_field, parse_string_field, clean_name, parse_name_fast, record_amount
+from money import AmountReading, find_amounts_in_text, FROM_FREE_TEXT
 from xpaths_990ez import XPATHS_990EZ, NAMESPACES
 from models import Charity, Officer, Grant, Contractor, PoliticalContribution, Address
 from typing import Optional, List, Tuple, Callable, Dict, Any
@@ -95,7 +96,7 @@ class Parser990EZ(BaseParser):
         grants_data = parse_grants(root, xml_filename, charity.ein if charity else 'Unknown', charity.filer_name if charity else 'Unknown', charity.tax_year if charity else 'Unknown', set(), self.form_type, context=context)
         # parse_grants now adds grants directly to context, so we need to calculate total from the grants
         for grant in grants_data:
-            total += grant.get('grant_amt', 0)
+            total += grant.get('grant_amt') or 0
 
         ein = charity.ein if charity else 'Unknown'
         if total > 5_000_000 or ein in {"271414646", "520851555", "471203726", "464284638", "592965108", "486289145", "650869895"}:
@@ -107,10 +108,19 @@ class Parser990EZ(BaseParser):
                         ein, charity.filer_name if charity else 'Unknown', xml_filename, child_tags)
         return total
 
+    def _schedule_o_amount(self, desc, context, field):
+        """A dollar figure in a Schedule O note goes to review only. Form 990-EZ has no travel or
+        conference line, and the keyword lists also match lines such as insurance and bank fees,
+        so the figure is not written into travel_amt or conferences_amt."""
+        amounts = find_amounts_in_text(desc)
+        if amounts:
+            record_amount(context, AmountReading(desc, amounts[0].value, FROM_FREE_TEXT), 'charity', field)
+        return None
+
     def parse_travel(self, root, field, namespaces, xml_filename, context, xpath_cache, form_type, xpath_match_stats=None, charity=None):
         """Parse travel expenses for Form 990EZ"""
         from parse_utils import parse_string_field
-        total = 0
+        found = None
         # Cache the schedule_o elements to avoid repeated XPath evaluations
         if 'schedule_o_elements' not in xpath_cache:
             schedule_o_elements = []
@@ -128,35 +138,15 @@ class Parser990EZ(BaseParser):
                 # Check for travel keywords anywhere in the description
                 has_travel_keywords = any(keyword in desc_text for keyword in TRAVEL_KEYWORDS)
                 if has_travel_keywords:
-                    # Look for any money pattern in the description
-                    match = MONEY_PATTERN.search(desc)
-                    if match:
-                        try:
-                            amount = int(parse_float_field(match.group(1)))
-                            total += amount
-                            log_info("Parsed travel_amt ${} from Schedule O in {}",
-                                       amount, xml_filename)
-                        except IndexError:
-                            # Skip logging travel parsing failures - handled downstream
-                            pass
-                    else:
-                        # If no money pattern found but keywords present, try to extract any number
-                        # Look for patterns like "AMOUNT: $1234" or just "$1234"
-                        alt_match = re.search(r'(?:AMOUNT:\s*)?\$?([\d,]+\.?\d*)', desc, re.IGNORECASE)
-                        if alt_match:
-                            try:
-                                amount = int(parse_float_field(alt_match.group(1)))
-                                total += amount
-                                log_info(f"Parsed travel_amt ${amount} (alt pattern) from Schedule O in {xml_filename}")
-                            except (ValueError, IndexError):
-                                # Skip logging travel parsing failures - handled downstream
-                                pass
-        return total
+                    amount = self._schedule_o_amount(desc, context, field)
+                    if amount is not None:
+                        found = (found or 0) + amount
+        return found
 
     def parse_conferences(self, root, field, namespaces, xml_filename, context, xpath_cache, form_type, xpath_match_stats=None, charity=None):
         """Parse conference expenses for Form 990EZ"""
         from parse_utils import parse_string_field
-        total = 0
+        found = None
         # Cache the schedule_o elements to avoid repeated XPath evaluations
         if 'schedule_o_elements' not in xpath_cache:
             schedule_o_elements = []
@@ -174,30 +164,10 @@ class Parser990EZ(BaseParser):
                 # Check for conference/meeting keywords anywhere in the description
                 has_conference_keywords = any(keyword in desc_text for keyword in CONFERENCE_KEYWORDS)
                 if has_conference_keywords:
-                    # Look for any money pattern in the description
-                    match = MONEY_PATTERN.search(desc)
-                    if match:
-                        try:
-                            amount = int(parse_float_field(match.group(1)))
-                            total += amount
-                            log_info("Parsed conferences_amt ${} from Schedule O in {}",
-                                       amount, xml_filename)
-                        except IndexError:
-                            # Skip logging conference parsing failures - handled downstream
-                            pass
-                    else:
-                        # If no money pattern found but keywords present, try to extract any number
-                        # Look for patterns like "AMOUNT: $1234" or just "$1234"
-                        alt_match = re.search(r'(?:AMOUNT:\s*)?\$?([\d,]+\.?\d*)', desc, re.IGNORECASE)
-                        if alt_match:
-                            try:
-                                amount = int(parse_float_field(alt_match.group(1)))
-                                total += amount
-                                log_info(f"Parsed conferences_amt ${amount} (alt pattern) from Schedule O in {xml_filename}")
-                            except (ValueError, IndexError):
-                                # Skip logging conference parsing failures - handled downstream
-                                pass
-        return total
+                    amount = self._schedule_o_amount(desc, context, field)
+                    if amount is not None:
+                        found = (found or 0) + amount
+        return found
 
     def get_field_parsers(self):
         """Get field parsers for Form 990EZ"""

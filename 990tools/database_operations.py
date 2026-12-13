@@ -274,6 +274,10 @@ class DuckDBPool:
             try:
                 result = self.write_conn.execute("SELECT table_name FROM duckdb_tables() WHERE table_name='Charities'").fetchone()
                 if result:
+                    from migrate_nullable_amounts import ensure_amount_schema
+                    from review_schema import ensure_review_schema
+                    ensure_amount_schema(self.write_conn)
+                    ensure_review_schema(self.write_conn)
                     return  # Schema already exists
             except duckdb.CatalogException:
                 pass  # Table doesn't exist, continue with schema creation
@@ -283,8 +287,14 @@ class DuckDBPool:
             try:
                 with open(schema_path, 'r') as f:
                     schema_sql = f.read()
+                us_zips = os.environ.get('US_ZIPS_PATH') or os.path.join(os.path.dirname(schema_path), 'US_zips.txt.gz')
+                schema_sql = schema_sql.replace('{{US_ZIPS_PATH}}', us_zips.replace("'", "''"))
                 self.write_conn.execute(schema_sql)
+                from review_schema import ensure_review_schema
+                ensure_review_schema(self.write_conn)
                 self.write_conn.commit()
+                # DuckDB 1.5 cannot replay some DDL from the WAL; a new, empty database is safe to checkpoint.
+                self.write_conn.execute("CHECKPOINT")
             except Exception as e:
                 log_error(f"Failed to initialize DuckDB database schema: {e}")
                 raise
@@ -1200,7 +1210,7 @@ class DatabaseOperations:
         for obj in objects:
             if not isinstance(obj, BaseModel):
                 raise ValueError(f"All objects must be BaseModel instances {obj}")
-            if type(obj).__name__.lower() != obj_type.lower():
+            if type(obj).__name__.lower() != obj_type.lower().replace('_', ''):
                 raise ValueError(f"All objects must be of type {obj_type}, got {type(obj).__name__}")
 
         return self.bulk_insert(objects, commit_batches=commit_batches, conn=conn)
