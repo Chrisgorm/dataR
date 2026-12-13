@@ -18,6 +18,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  python-tests:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: 990tools
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: 990tools/requirements.txt
+
+      # Fuzzy's published C source does not compile on current Python; this
+      # rebuilds it from its .pyx first, so requirements.txt finds it installed.
+      - run: bash install_fuzzy.sh
+
+      - run: python -m pip install -r requirements.txt pytest
+
+      # test_xml_address_geolocation.py calls live geocoding services.
+      - run: python -m pytest -q --ignore=test_xml_address_geolocation.py
+
   build-and-test:
     # github-pages needs Ruby 3.1.x; setup-ruby has no 3.1 builds on
     # ubuntu-26.04, which is what ubuntu-latest currently is.

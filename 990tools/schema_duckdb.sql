@@ -121,6 +121,8 @@ CREATE TABLE IF NOT EXISTS Grants (
     -- Filer colocator data
     loose_colocator VARCHAR,
     -- Coarse 0.5° grid colocator (same town) for Splink + grant matching when recipient_ein missing
+    source_key VARCHAR,
+    -- <xml_name>#<type>#<position in filing>: the same on every rebuild
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     -- FOREIGN KEY (filer_ein, tax_year) REFERENCES Charities(ein, tax_year) -- DuckDB doesn't support CASCADE
 );
@@ -345,6 +347,8 @@ CREATE TABLE IF NOT EXISTS Officers (
     -- Colocator data: LL:lat:lon, PO:box:zip, FA:country_code (tight)
     loose_colocator VARCHAR,
     -- Coarse 0.5° grid colocator for town-level blocking
+    source_key VARCHAR,
+    -- <xml_name>#<type>#<position in filing>: the same on every rebuild
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     -- FOREIGN KEY (charity_id) REFERENCES Charities(charity_id) -- DuckDB doesn't support CASCADE
 );
@@ -367,6 +371,8 @@ CREATE TABLE IF NOT EXISTS Contractors (
     -- Colocator data (tight)
     loose_colocator VARCHAR,
     -- Coarse 0.5° grid colocator for town-level matching
+    source_key VARCHAR,
+    -- <xml_name>#<type>#<position in filing>: the same on every rebuild
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     -- FOREIGN KEY (filer_ein) REFERENCES Charities(ein) -- DuckDB doesn't support CASCADE
 );
@@ -389,6 +395,8 @@ CREATE TABLE IF NOT EXISTS PoliticalContributions (
     -- Colocator data (tight)
     loose_colocator VARCHAR,
     -- Coarse 0.5° grid colocator for town-level matching
+    source_key VARCHAR,
+    -- <xml_name>#<type>#<position in filing>: the same on every rebuild
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     -- FOREIGN KEY (filer_ein) REFERENCES Charities(ein) -- DuckDB doesn't support CASCADE
 );
@@ -500,6 +508,8 @@ CREATE TABLE IF NOT EXISTS fec_committees (
     colocation_score DOUBLE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    charity_ein VARCHAR(9),
+    -- link to Charities when the EIN matches
     UNIQUE(fec_cmte_id, report_year)
 );
 -- FEC Candidate Spendings table
@@ -577,9 +587,6 @@ CREATE INDEX IF NOT EXISTS idx_fec_individual_contributions_cmte_id ON fec_indiv
 CREATE INDEX IF NOT EXISTS idx_fec_individual_contributions_year ON fec_individual_contributions(report_year);
 CREATE INDEX IF NOT EXISTS idx_fec_operating_expenditures_cmte_id ON fec_operating_expenditures(fec_cmte_id);
 CREATE INDEX IF NOT EXISTS idx_fec_operating_expenditures_year ON fec_operating_expenditures(report_year);
--- Optional: Link to Charities if EIN matches
-ALTER TABLE fec_committees
-ADD COLUMN charity_ein VARCHAR(9);
 -- CREATE INDEX IF NOT EXISTS idx_fec_committees_charity_ein ON fec_committees(charity_ein);
 -- Similar for other tables if needed
 

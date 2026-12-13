@@ -199,6 +199,45 @@ class ExportConsumer(BaseConsumer):
         self.file_handles.clear()
 
 
+_ADDRESS = """LEFT JOIN (SELECT owner_id, any_value(address_line1) AS address_line1,
+                    any_value(zip_code) AS zip_code, any_value(po_box) AS po_box
+             FROM Addresses WHERE address_type = '{kind}' GROUP BY owner_id) a ON a.owner_id = t.{key}"""
+
+# Column lists are the existing file layouts, which the browse pages read. Every row, every year,
+# except charities_latest (one row per EIN: its latest filing). Keyed rows are in
+# grant_recipients.tsv and the other review exports from entity_links.py.
+FINAL_EXPORTS = {
+    "charities_latest.tsv": """
+        SELECT tax_year, ein AS filer_ein, filer_name, receipt_amt, govt_amt, contrib_amt,
+               org_type, total_exp, prog_exp, travel_amt, conferences_amt,
+               officer_comp, comp_pct, comp_ptile, travel_pct, travel_ptile,
+               conferences_pct, conferences_ptile, grants_pct, grants_ptile,
+               foreign_expenses_pct, foreign_expenses_ptile, grift_ratio,
+               total_assets, form_type, denominator, foreign_office, foreign_expenses,
+               grants_to_others, domestic_misrep_flag, xml_name
+        FROM Charities
+        QUALIFY row_number() OVER (PARTITION BY ein ORDER BY tax_year DESC, xml_name DESC) = 1
+        ORDER BY filer_ein""",
+    "grants_latest.tsv": """
+        SELECT filer_ein, filer_name, recipient_ein AS grant_ein, grant_amt, tax_year,
+               filer_colocator, colocator AS grantee_colocator
+        FROM Grants ORDER BY filer_ein, tax_year, source_key""",
+    "contractors_latest.tsv": f"""
+        SELECT t.filer_ein, t.name, t.amount, t.ein, a.address_line1 AS address, a.zip_code, a.po_box,
+               t.tax_year, t.colocator
+        FROM Contractors t {_ADDRESS.format(kind='contractor', key='contractor_id')}
+        ORDER BY t.filer_ein, t.tax_year, t.source_key""",
+    "political_contributions_latest.tsv": f"""
+        SELECT t.filer_ein, t.recipient, t.amount, a.address_line1 AS recipient_address,
+               a.zip_code AS recipient_zip, a.po_box AS recipient_po_box, t.tax_year, t.colocator
+        FROM PoliticalContributions t {_ADDRESS.format(kind='politicalcontribution', key='political_id')}
+        ORDER BY t.filer_ein, t.tax_year, t.source_key""",
+    "officers_latest.tsv": """
+        SELECT charity_id, first_name, last_name, compensation, tax_year, photo_url
+        FROM Officers ORDER BY charity_id, last_name, first_name""",
+}
+
+
 class TSVExporter:
     """Handles TSV export operations for IRS 990 data using producer-consumer pattern"""
 
@@ -212,36 +251,18 @@ class TSVExporter:
         self.logger = get_logger(self.__class__.__name__)
 
     def export_final_tsvs(self):
-        """Export final TSV files using producer-consumer pattern with ThreadPoolManager"""
-        export_types = ["charities", "grants", "contractors", "political_contributions", "officers"]
+        """Write every row of each export with DuckDB COPY.
 
-        for export_type in export_types:
-            self._export_single_type_parallel(export_type)
-
-    def _export_single_type_parallel(self, export_type: str):
-        """Export a single data type using producer-consumer pattern"""
-        self.logger.info(f"Starting parallel export for {export_type}")
-
-        # Create producer and consumer
-        producer = ExportProducer(self.db_ops, export_type)
-        consumer = ExportConsumer(self.db_ops, self.final_dir)
-
-        try:
-            # Collect operations using producer
-            operations = producer.collect_operations_parallel()
-
-            if not operations:
-                self.logger.info(f"No {export_type} data to export")
-                return
-
-            # Execute operations using consumer
-            processed_count = consumer.execute_operations_parallel(operations)
-
-            self.logger.info(f"Exported {processed_count} {export_type} records")
-
-        finally:
-            # Ensure files are closed
-            consumer.close_files()
+        The producer/consumer path this replaced called a method the base class no
+        longer has, selected columns the tables do not have (filer_ein on Charities,
+        grantee_colocator on Grants, address columns on Contractors), and paged with
+        LIMIT/OFFSET over a non-unique ORDER BY, which can skip or repeat rows.
+        """
+        for name, sql in FINAL_EXPORTS.items():
+            path = Path(self.final_dir) / name
+            self.db_ops.execute_query(
+                f"COPY ({sql}) TO '{str(path).replace(chr(39), chr(39) * 2)}' (HEADER, DELIMITER '\t')")
+            self.logger.info(f"Exported {name}")
 
     # Legacy methods for backward compatibility (now use parallel versions)
     def _export_charities_tsv_legacy(self):

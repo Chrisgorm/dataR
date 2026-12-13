@@ -34,6 +34,7 @@ class Grant(BaseModel):
     colocator: Optional[str] = None
     filer_colocator: Optional[str] = None
     created_at: Optional[str] = None
+    source_key: Optional[str] = None  # <xml_name>#<type>#<position>, set by PendingDatabaseContext
     grantee_sndx: Optional[str] = None  # Precomputed soundex for fuzzy matching
 
     def is_large_grant(self) -> bool:

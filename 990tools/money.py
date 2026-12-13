@@ -18,11 +18,12 @@ RESTRICTED = "RESTRICTED"
 FORMATTED = "FORMATTED"
 PAREN_NEGATIVE = "PAREN_NEGATIVE"
 FROM_FREE_TEXT = "FROM_FREE_TEXT"
+KEYWORD_MATCH = "KEYWORD_MATCH"  # amount read fine; its category came only from words in a description
 UNREADABLE = "UNREADABLE"
 
 # A field the filing leaves out is how e-file reports an empty line, so it is
 # not a review item. Every other non-OK status is.
-REVIEW_STATUSES = frozenset({RESTRICTED, FORMATTED, PAREN_NEGATIVE, FROM_FREE_TEXT, UNREADABLE, BLANK})
+REVIEW_STATUSES = frozenset({RESTRICTED, FORMATTED, PAREN_NEGATIVE, FROM_FREE_TEXT, KEYWORD_MATCH, UNREADABLE, BLANK})
 
 _PLAIN = re.compile(r"[+-]?\d+(?:\.\d+)?")
 _FORMATTED = re.compile(r"(?P<sign>[+-]?)\s*\$?\s*(?P<sign2>[+-]?)\s*(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)")

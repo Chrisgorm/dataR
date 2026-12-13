@@ -4,6 +4,7 @@ grant_match_processor.py - Processor for matching grants to charities
 """
 
 from typing import List, Dict, Any, Tuple, Optional
+from step_counts import swap_rebuilt_table
 import queue
 import re
 import os
@@ -146,8 +147,7 @@ class GrantMatchProcessor(BaseProcessor):
         log_info(f"Grants_rebuild has {count:,} rows — swapping")
         print(f"[grant_match] Grants_rebuild rows={count:,}; swapping", flush=True)
 
-        self.db_ops.execute_query("DROP TABLE Grants")
-        self.db_ops.execute_query("ALTER TABLE Grants_rebuild RENAME TO Grants")
+        swap_rebuilt_table(self.db_ops, "Grants", "Grants_rebuild")
 
         # Primary key (unique ART rebuilt clean)
         try:
@@ -233,8 +233,7 @@ class GrantMatchProcessor(BaseProcessor):
         log_info(f"Charities_rebuild has {count:,} rows — swapping")
         print(f"[grant_match] Charities_rebuild rows={count:,}; swapping", flush=True)
 
-        self.db_ops.execute_query("DROP TABLE Charities")
-        self.db_ops.execute_query("ALTER TABLE Charities_rebuild RENAME TO Charities")
+        swap_rebuilt_table(self.db_ops, "Charities", "Charities_rebuild")
 
         try:
             self.db_ops.execute_query("ALTER TABLE Charities ADD PRIMARY KEY (charity_id)")
@@ -440,6 +439,19 @@ class GrantMatchProcessor(BaseProcessor):
             ON CONFLICT (recipient_ein) DO NOTHING
         """)
 
+        # recipient_ein is overwritten below; a filed '8686' is kept in ReviewItems first.
+        self.db_ops.execute_query("""
+            INSERT INTO ReviewItems (review_id, source_step, record_type, record_key, ein,
+                                     field_name, raw_value, reason_code, detail)
+            SELECT md5('grant_match|GIN_REPLACED_FILED_VALUE|' || CAST(g.grant_id AS VARCHAR)),
+                   'grant_match', 'grant', coalesce(g.source_key, CAST(g.grant_id AS VARCHAR)), g.filer_ein,
+                   'recipient_ein', g.recipient_ein, 'GIN_REPLACED_FILED_VALUE', t.generated_gin
+            FROM Grants g JOIN temp_gins t ON g.grantee_name = t.grantee_name
+            WHERE g.recipient_ein = '8686'
+              AND (g.colocator IS NULL OR g.colocator LIKE 'BOGUS:%')
+            ON CONFLICT (review_id) DO NOTHING
+        """)
+
         # Large floating sets: CTAS rebuild (avoids ART corruption + avoids N× join-LIMIT thrash).
         # Small sets: single UPDATE is fine after PRIMARY heal.
         applied = floating
@@ -449,31 +461,14 @@ class GrantMatchProcessor(BaseProcessor):
             self.db_ops.execute_query("DROP TABLE IF EXISTS Grants_rebuild")
             self.db_ops.execute_query("""
                 CREATE TABLE Grants_rebuild AS
-                SELECT
-                    g.grant_id,
-                    g.filer_ein,
-                    g.filer_name,
-                    g.grantee_name,
-                    g.grantee_sndx,
+                SELECT g.* REPLACE (
                     CASE
                         WHEN (g.recipient_ein IS NULL OR g.recipient_ein = '8686')
                              AND (g.colocator IS NULL OR g.colocator LIKE 'BOGUS:%')
                              AND t.generated_gin IS NOT NULL
                         THEN t.generated_gin
                         ELSE g.recipient_ein
-                    END AS recipient_ein,
-                    g.grant_amt,
-                    g.tax_year,
-                    g.colocator,
-                    g.filer_colocator,
-                    g.created_at,
-                    g.recipient_ein_backfilled,
-                    g.grantee_name_bmf,
-                    g.grantee_name_geo,
-                    g.grantee_name_conc,
-                    g.lat,
-                    g.lon,
-                    g.loose_colocator
+                    END AS recipient_ein)
                 FROM Grants g
                 LEFT JOIN temp_gins t
                   ON g.grantee_name = t.grantee_name
@@ -482,8 +477,7 @@ class GrantMatchProcessor(BaseProcessor):
             """)
             n_new = self.db_ops.execute_query("SELECT COUNT(*) FROM Grants_rebuild").fetchone()[0]
             log_info(f"Grants_rebuild rows={n_new:,}; swapping")
-            self.db_ops.execute_query("DROP TABLE Grants")
-            self.db_ops.execute_query("ALTER TABLE Grants_rebuild RENAME TO Grants")
+            swap_rebuilt_table(self.db_ops, "Grants", "Grants_rebuild")
             try:
                 self.db_ops.execute_query("ALTER TABLE Grants ADD PRIMARY KEY (grant_id)")
             except Exception:
@@ -735,8 +729,7 @@ class GrantMatchProcessor(BaseProcessor):
         """)
         gcount = self.db_ops.execute_query("SELECT COUNT(*) FROM Grants_latfill").fetchone()[0]
         log_info(f"Grants_latfill rows={gcount:,} — swapping")
-        self.db_ops.execute_query("DROP TABLE Grants")
-        self.db_ops.execute_query("ALTER TABLE Grants_latfill RENAME TO Grants")
+        swap_rebuilt_table(self.db_ops, "Grants", "Grants_latfill")
         self.db_ops.execute_query("DROP TABLE IF EXISTS _grant_zip_keys")
         self.db_ops.execute_query("DROP TABLE IF EXISTS _grant_lat_map")
         try:
@@ -828,8 +821,7 @@ class GrantMatchProcessor(BaseProcessor):
         """)
         ccount = self.db_ops.execute_query("SELECT COUNT(*) FROM Charities_latfill").fetchone()[0]
         log_info(f"Charities_latfill rows={ccount:,} — swapping")
-        self.db_ops.execute_query("DROP TABLE Charities")
-        self.db_ops.execute_query("ALTER TABLE Charities_latfill RENAME TO Charities")
+        swap_rebuilt_table(self.db_ops, "Charities", "Charities_latfill")
         self.db_ops.execute_query("DROP TABLE IF EXISTS _charity_zip_keys")
         self.db_ops.execute_query("DROP TABLE IF EXISTS _charity_lat_map")
         try:

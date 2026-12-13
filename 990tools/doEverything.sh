@@ -40,6 +40,8 @@ run_step "Parsing XML files" xml
 run_step "Geocoding addresses" geolocate
 run_step "Matching grants to recipients" match
 run_step "Calculating percentiles" percentiles
+run_step "Linking records into groups" link
+run_step "Flagging lookalikes for review" signals
 run_step "Exporting final TSV files" export
 
 if [ -f "$FINAL_DIR/grants_latest.tsv" ]; then

@@ -312,8 +312,8 @@ class XMLProcessor(BaseProcessor):
             # Get ZIP file path from cache
             zip_path = self.db_ops.get_zip_file_path(zip_id)
             if not zip_path:
-                if not global_config.is_quiet():
-                    log_error(f"No ZIP file found for xml_id {xml_id}")
+                context.error_message = f"ZIP_MISSING: no ZIP file recorded for zip_id {zip_id}"
+                log_error(f"No ZIP file found for xml_id {xml_id}")
                 return False
 
             # Extract XML content from ZIP using cached connection
@@ -340,8 +340,8 @@ class XMLProcessor(BaseProcessor):
                 log_debug(f"Extracted metadata for {filename}: form_type={form_type}, tax_year={tax_year}, ein={filer_ein}")
 
             if not filer_ein or filer_ein == "Unknown":
-                if not global_config.is_quiet():
-                    log_error(f"DEBUG: Skipping XML {filename}: invalid EIN {filer_ein} - this will create NULL EIN Charity!")
+                context.error_message = f"NO_EIN: filer EIN not readable ({filer_ein!r}), form {form_type}, year {tax_year}"
+                log_warning(f"Skipping XML {filename}: {context.error_message}")
                 return False
 
             # Create charity object first
@@ -363,8 +363,8 @@ class XMLProcessor(BaseProcessor):
             if parser:
                 parser.parse_form(root, filename, {}, context, cached_charity=charity)
             else:
-                if not global_config.is_quiet():
-                    log_info(f"Unsupported form type {form_type} in {filename}")
+                context.error_message = f"UNSUPPORTED_FORM: {form_type}"
+                log_warning(f"Unsupported form type {form_type} in {filename}; header kept, filing sent to review")
                 return False
 
             # Explicit cleanup after parsing
@@ -381,32 +381,28 @@ class XMLProcessor(BaseProcessor):
             return True
 
         except etree.XMLSyntaxError as e:
-            if not global_config.is_quiet():
-                log_error(f"FAILED: XML {filename}: XML syntax error - {e}")
+            log_error(f"FAILED: XML {filename}: XML syntax error - {e}")
             # Store specific error message for XML parsing issues
             import traceback
             error_msg = f"XML Syntax Error: {str(e)}\n\nStack Trace:\n{traceback.format_exc()}"
             context.error_message = error_msg
             return False
         except etree.ParseError as e:
-            if not global_config.is_quiet():
-                log_error(f"FAILED: XML {filename}: XML parse error - {e}")
+            log_error(f"FAILED: XML {filename}: XML parse error - {e}")
             # Store specific error message for XML parsing issues
             import traceback
             error_msg = f"XML Parse Error: {str(e)}\n\nStack Trace:\n{traceback.format_exc()}"
             context.error_message = error_msg
             return False
         except zipfile.BadZipFile as e:
-            if not global_config.is_quiet():
-                log_error(f"FAILED: XML {filename}: Bad ZIP file - {e}")
+            log_error(f"FAILED: XML {filename}: Bad ZIP file - {e}")
             # Store specific error message for ZIP file issues
             import traceback
             error_msg = f"ZIP File Error: {str(e)}\n\nStack Trace:\n{traceback.format_exc()}"
             context.error_message = error_msg
             return False
         except ValueError as e:
-            if not global_config.is_quiet():
-                log_error(f"FAILED: XML {filename}: Value error - {e}")
+            log_error(f"FAILED: XML {filename}: Value error - {e}")
             # Store specific error message for validation issues
             import traceback
             error_msg = f"Validation Error: {str(e)}\n\nStack Trace:\n{traceback.format_exc()}"
@@ -417,8 +413,7 @@ class XMLProcessor(BaseProcessor):
             import traceback
             error_msg = f"Unexpected Error: {str(e)}\n\nStack Trace:\n{traceback.format_exc()}"
             context.error_message = error_msg
-            if not global_config.is_quiet():
-                log_error("FAILED: XML {}: Unexpected error - {}\n{}", filename, str(e), traceback.format_exc())
+            log_error("FAILED: XML {}: Unexpected error - {}\n{}", filename, str(e), traceback.format_exc())
             return False
 
     def _extract_form_header_batch(self, root) -> Tuple[str, int, str]:

@@ -25,6 +25,7 @@ class PoliticalContribution(BaseModel):
     tax_year: int = 0
     colocator: Optional[str] = None
     created_at: Optional[str] = None
+    source_key: Optional[str] = None  # <xml_name>#<type>#<position>, set by PendingDatabaseContext
 
     @property
     def id(self) -> str:

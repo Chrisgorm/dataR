@@ -8,7 +8,8 @@ import zipfile
 
 import pytest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 
 from download_utils import download_zip, is_complete_zip
 
@@ -85,3 +86,40 @@ def test_schema_has_no_machine_specific_paths():
     here = os.path.dirname(os.path.abspath(__file__))
     assert "/Volumes/" not in open(os.path.join(here, "schema_duckdb.sql")).read()
     assert os.path.exists(os.path.join(here, "US_zips.txt.gz"))
+
+
+def _parse(name):
+    from lxml import etree
+    from base_parser import BaseParser
+    from models import Charity
+    from pending_database_context import PendingDatabaseContext
+    from xml_processor import XMLProcessor
+    root = etree.parse(os.path.join(HERE, "test_xmls", name), etree.XMLParser(recover=True)).getroot()
+    form_type, tax_year, ein = XMLProcessor._extract_form_header_batch(XMLProcessor.__new__(XMLProcessor), root)
+    ctx = PendingDatabaseContext()
+    charity = Charity(ein=ein, tax_year=tax_year, form_type=form_type, xml_name=name)
+    charity.prep_for_insert()
+    ctx.addObjectToDatabase(charity)
+    BaseParser.create_parser(form_type).parse_form(root, name, {}, ctx, cached_charity=charity)
+    return charity, ctx
+
+
+def test_form_990_grant_total_is_part_ix_lines_1_to_3():
+    charity, _ = _parse("SierraClub.xml")
+    assert charity.grants_to_others == 1038618
+
+
+def test_990pf_keyword_expense_lines_go_to_review_once_each():
+    # Sloan lists "CONFERENCES AND EVENTS" 141,938 and "BOARD OF TRUSTEES(... MEETINGS)" 146,723.
+    charity, ctx = _parse("Sloan.xml")
+    rows = [r for r in ctx.getObjectsByType("amountreview") if r.status == "KEYWORD_MATCH"]
+    assert sorted(r.parsed_value for r in rows) == [141938, 146723]
+    assert all(r.field_name == "conferences" for r in rows)
+    assert charity.conferences_amt == 0
+
+
+def test_every_parsed_row_has_a_source_key():
+    _, ctx = _parse("CHAI.xml")
+    for kind in ("grant", "officer", "contractor"):
+        keys = [o.source_key for o in ctx.getObjectsByType(kind)]
+        assert keys and all(keys) and len(set(keys)) == len(keys)

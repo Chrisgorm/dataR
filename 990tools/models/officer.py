@@ -26,6 +26,7 @@ class Officer(BaseModel):
     photo_url: Optional[str] = None
     colocator: Optional[str] = None
     created_at: Optional[str] = None
+    source_key: Optional[str] = None  # <xml_name>#<type>#<position>, set by PendingDatabaseContext
 
     @property
     def display_name(self) -> str:

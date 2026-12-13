@@ -127,5 +127,5 @@ def test_migration_makes_amounts_nullable_and_keeps_indexes():
         ensure_amount_schema(conn)
     migrate(conn)
     ensure_amount_schema(conn)
-    conn.execute("INSERT INTO Grants VALUES (1, NULL, 'x')")
+    conn.execute("INSERT INTO Grants (grant_id, grant_amt, filer_ein) VALUES (1, NULL, 'x')")
     assert conn.execute("SELECT index_name FROM duckdb_indexes() WHERE table_name = 'Grants'").fetchall() == [("idx_grants_filer",)]

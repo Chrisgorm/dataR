@@ -34,6 +34,9 @@ import threading
 
 PDC_DEBUG = False
 
+SOURCE_KEYED = ('grant', 'officer', 'contractor', 'political_contribution')
+
+
 class PendingDatabaseContext:
     """
     Context object that collects all database objects during XML parsing.
@@ -95,6 +98,12 @@ class PendingDatabaseContext:
 
         # Add to the appropriate list (no special handling for charity)
         if obj_type in self.objects:
+            if obj_type in SOURCE_KEYED and getattr(obj, 'source_key', '') is None and len(self.objects['charity']) == 1:
+                xml_name = self.objects['charity'][0].xml_name
+                if xml_name:
+                    # Position within the filing, in parse order: the same filing parsed by the
+                    # same code gives the same key, which is what links are stored against.
+                    obj.source_key = f"{xml_name}#{obj_type}#{len(self.objects[obj_type])}"
             self.objects[obj_type].append(obj)
             # Increment estimated updates (rough estimate for size-based batching)
             self.estimated_updates += 1

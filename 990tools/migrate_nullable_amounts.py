@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """
-migrate_nullable_amounts.py - bring an existing database up to the amount schema.
+migrate_nullable_amounts.py - bring an existing database up to the current schema. Run once.
 
 An amount the filing does not state as a number is stored as NULL, so these
-columns can no longer be NOT NULL. DuckDB refuses ALTER on a table that has an
-index, so each table's indexes are dropped and recreated from their own SQL.
+columns can no longer be NOT NULL. DuckDB refuses ALTER COLUMN on a table that
+has an index, so each table's indexes are dropped and recreated from their own
+SQL. Grants, Officers, Contractors and PoliticalContributions also gain
+source_key, the record's stable key.
 
     python migrate_nullable_amounts.py path/to/irs990.duckdb
 """
@@ -76,6 +78,13 @@ def migrate(conn):
             conn.execute("ROLLBACK")
             raise
         print(f"{table}.{column}: now nullable ({len(indexes)} indexes rebuilt)")
+    from review_schema import missing_source_key_tables
+    for table in missing_source_key_tables(conn):
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN source_key VARCHAR")
+        print(f"{table}.source_key: added (empty for rows loaded before this change)")
+    # DuckDB 1.5 cannot replay these ALTERs from the WAL (they rebind the uuidv7()
+    # defaults with no database attached), so they must reach the database file now.
+    conn.execute("CHECKPOINT")
 
 
 if __name__ == "__main__":

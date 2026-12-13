@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from review_schema import review_row, add_review_items
 from database_operations import DatabaseOperations
 from download_utils import ensure_download
 from logging_utils import log_info, log_warning
@@ -276,8 +277,19 @@ class FECProcessor:
                 self._delete_cycle(conn, address_type, owner_table, cycle)
 
             skipped = 0
-            for row in self._iter_fec_rows(fixed_path):
+            blank_keys = []
+            for line_no, row in enumerate(self._iter_fec_rows(fixed_path), start=2):
                 if not self._trim(row.get(key_field)):
+                    blank_keys.append(review_row(
+                        "fec", owner_table, "FEC_BLANK_KEY",
+                        record_key=f"{fixed_path.name}:{line_no}", field_name=key_field,
+                        raw_value={k if k is not None else "_extra": v for k, v in row.items()},
+                        detail=f"cycle {cycle}",
+                        id_parts=(owner_table, cycle, line_no),
+                    ))
+                    if len(blank_keys) >= PROMOTE_BATCH_SIZE:
+                        add_review_items(conn, blank_keys)
+                        blank_keys = []
                     continue
                 if skipped < skip_rows:
                     skipped += 1
@@ -310,6 +322,7 @@ class FECProcessor:
             if owners:
                 self._flush_promote_batch(conn, owners, addresses, checkpoint=True)
                 total += len(owners)
+            add_review_items(conn, blank_keys)
 
         promoted = existing + total
         log_info(f"  {log_label} cycle {cycle}: {promoted:,} production rows")
