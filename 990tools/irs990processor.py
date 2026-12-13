@@ -463,7 +463,9 @@ class IRS990Processor(BaseProcessor):
             log_info("Shutdown requested before starting IRS ZIP fetch")
             return False
         log_info(f"Fetching IRS 990 ZIP files from {start_year} to {end_year}")
-        return self.irs_fetch_processor.fetch_irs_zips(start_year, end_year)
+        if not self.irs_fetch_processor.fetch_irs_zips(start_year, end_year):
+            raise RuntimeError("IRS ZIP fetch failed; see the log above. Run the step again to retry.")
+        return True
 
     def process_zip_files(self, start_year: int, end_year: int):
         """Process ZIP files and register XML files (step 3)"""
@@ -1097,8 +1099,7 @@ def main():
                         log_warning(f"Continuing processing despite stats report failure for step {step}")
 
     except Exception as e:
-        if not processor.quiet:
-            log_error(f"Processing failed: {e}", exc_info=True)
+        log_error(f"Processing failed: {e}", exc_info=True)
         sys.exit(1)
 
 if __name__ == "__main__":

@@ -745,7 +745,8 @@ CREATE TABLE IF NOT EXISTS Zips_raw (
     accuracy INTEGER
 );
 COPY Zips_raw
-FROM '/Volumes/Data/irs_zips/US_zips.txt.gz' (
+-- {{US_ZIPS_PATH}} is filled in by DuckDBPool._init_schema: US_ZIPS_PATH, else the copy next to this file.
+FROM '{{US_ZIPS_PATH}}' (
         FORMAT CSV,
         DELIMITER '\t',
         HEADER FALSE,

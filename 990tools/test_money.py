@@ -1,6 +1,5 @@
 import os
 import sys
-import types
 
 import duckdb
 import pytest
@@ -8,13 +7,6 @@ from lxml import etree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-
-# models/__init__.py imports models.irsbmf, which is not committed. Stand in for it
-# only when it is missing, so these tests run on a clean clone.
-if not os.path.exists(os.path.join(HERE, "models", "irsbmf.py")):
-    _stub = types.ModuleType("models.irsbmf")
-    _stub.IrsBmf = type("IrsBmf", (), {})
-    sys.modules["models.irsbmf"] = _stub
 
 from money import (AmountReading, BLANK, FORMATTED, FROM_FREE_TEXT, MISSING, OK, PAREN_NEGATIVE,
                    RESTRICTED, UNREADABLE, find_amounts_in_text, read_amount)

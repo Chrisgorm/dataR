@@ -285,6 +285,8 @@ class DuckDBPool:
             try:
                 with open(schema_path, 'r') as f:
                     schema_sql = f.read()
+                us_zips = os.environ.get('US_ZIPS_PATH') or os.path.join(os.path.dirname(schema_path), 'US_zips.txt.gz')
+                schema_sql = schema_sql.replace('{{US_ZIPS_PATH}}', us_zips.replace("'", "''"))
                 self.write_conn.execute(schema_sql)
                 self.write_conn.commit()
             except Exception as e:
