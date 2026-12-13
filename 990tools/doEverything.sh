@@ -39,6 +39,7 @@ run_step "Processing ZIP files" zip
 run_step "Parsing XML files" xml
 run_step "Geocoding addresses" geolocate
 run_step "Matching grants to recipients" match
+run_step "Calculating ratios" ratios
 run_step "Calculating percentiles" percentiles
 run_step "Linking records into groups" link
 run_step "Flagging lookalikes for review" signals

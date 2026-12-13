@@ -334,3 +334,26 @@ def test_fec_rows_with_a_blank_key_go_to_review(db, tmp_path):
     assert len(rows) == 1
     assert rows[0][0] == "FEC_BLANK_KEY" and rows[0][1] == "cm.fixed.txt:3"
     assert json.loads(rows[0][2])["CMTE_NM"] == "NO ID PAC"
+
+
+def test_ratios_use_total_expenses_and_percentiles_rank_within_group(db):
+    from percentile_calculator import PercentileCalculator
+    for i, (comp, exp) in enumerate([(10.0, 100.0), (30.0, 100.0), (20.0, 100.0), (5.0, 0.0)]):
+        db.execute("""INSERT INTO Charities (ein, tax_year, filer_name, xml_name, org_type, officer_comp, total_exp,
+                      receipt_amt, total_assets, denominator, comp_pct)
+                      VALUES (?, 2023, 'x', ?, '501(c)(3)', ?, ?, 400.0, 1000.0, 1400.0, 0.025)""",
+                   [f"13111111{i}", f"{i}.xml", comp, exp])
+    calc = PercentileCalculator.__new__(PercentileCalculator)
+    calc.db_ops = _CommitOps(db)
+    assert calc.compute_ratios() == 4
+    assert calc.compute_ratios() == 0
+    calc.compute_percentiles()
+    rows = db.execute("SELECT officer_comp, denominator, comp_pct, grift_ratio, comp_ptile FROM Charities "
+                      "ORDER BY officer_comp").fetchall()
+    assert rows == [(5.0, 0.0, 0.0, 0.0, None), (10.0, 100.0, 10.0, 10.0, 0.0),
+                    (20.0, 100.0, 20.0, 20.0, 100 / 3), (30.0, 100.0, 30.0, 30.0, 200 / 3)]
+
+
+class _CommitOps(_Ops):
+    def commit(self):
+        pass

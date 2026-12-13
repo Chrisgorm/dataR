@@ -875,10 +875,8 @@ class BaseParser:
             data["grift_ratio"] = self.calculate_percentage(n("officer_comp") + n("travel") + n("conferences"), data["total_exp"])
 
             # Set common fields
-            if data["total_assets"] is None and data["receipt"] is None:
-                data["denominator"] = None
-            else:
-                data["denominator"] = n("total_assets") + n("receipt")
+            # Every _pct above divides by total_exp; percentile_calculator.py uses the same formula.
+            data["denominator"] = data["total_exp"]
             data["comp_ptile"] = None
             data["travel_ptile"] = None
             data["conferences_ptile"] = None
