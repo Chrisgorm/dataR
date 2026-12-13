@@ -111,8 +111,8 @@ CREATE TABLE IF NOT EXISTS Grants (
     -- Geo-aware normalized name (name rules)
     grantee_name_conc VARCHAR,
     -- Fully consolidated canonical name
-    grant_amt DOUBLE NOT NULL,
-    -- Grant amount
+    grant_amt DOUBLE,
+    -- Grant amount; NULL when the filing's text is not a readable number (see AmountReviews)
     tax_year INTEGER NOT NULL,
     -- Tax year
     colocator VARCHAR,
@@ -140,6 +140,24 @@ CREATE TABLE IF NOT EXISTS Contributions (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     -- FOREIGN KEY (filer_ein, tax_year) REFERENCES Charities(ein, tax_year) -- DuckDB doesn't support CASCADE
 );
+-- AmountReviews - every amount whose text was not a plain number. The owning
+-- row holds the number that could be read, or NULL; this holds the text as filed.
+CREATE TABLE IF NOT EXISTS AmountReviews (
+    amount_review_id UUID PRIMARY KEY,
+    xml_name VARCHAR,
+    filer_ein VARCHAR(9),
+    tax_year INTEGER,
+    record_type VARCHAR NOT NULL,
+    -- charity, grant, officer, contractor, political_contribution
+    record_id UUID,
+    field_name VARCHAR NOT NULL,
+    raw_text VARCHAR,
+    parsed_value DOUBLE,
+    status VARCHAR NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_amount_reviews_status ON AmountReviews(status);
+CREATE INDEX IF NOT EXISTS idx_amount_reviews_filer ON AmountReviews(filer_ein, tax_year);
 -- Addresses table - Address data for charities and grantees
 CREATE TABLE IF NOT EXISTS Addresses (
     address_id UUID DEFAULT uuidv7() PRIMARY KEY,
@@ -319,7 +337,7 @@ CREATE TABLE IF NOT EXISTS Officers (
     last_name VARCHAR NOT NULL,
     full_name VARCHAR,
     -- Full name as it appears in the filing (for photo lookup)
-    compensation DOUBLE NOT NULL,
+    compensation DOUBLE,
     tax_year INTEGER NOT NULL,
     photo_url VARCHAR,
     -- URL to officer photo from Google Knowledge Graph API
@@ -339,7 +357,7 @@ CREATE TABLE IF NOT EXISTS Contractors (
     -- Filer EIN
     name VARCHAR NOT NULL,
     -- Contractor name
-    amount DOUBLE NOT NULL,
+    amount DOUBLE,
     -- Payment amount
     ein CHAR(9),
     -- Contractor EIN if available
@@ -361,7 +379,7 @@ CREATE TABLE IF NOT EXISTS PoliticalContributions (
     -- Filer EIN
     recipient VARCHAR NOT NULL,
     -- Recipient name
-    amount DOUBLE NOT NULL,
+    amount DOUBLE,
     -- Contribution amount
     recipient_ein CHAR(9),
     -- EIN if it exists

@@ -20,7 +20,7 @@ class Contractor(BaseModel):
     charity_id: Optional[str] = None
     filer_ein: str = ""
     name: str = ""
-    amount: float = 0.0
+    amount: Optional[float] = 0.0
     ein: Optional[str] = None
     address: Optional[str] = None
     zip_code: Optional[str] = None
@@ -31,7 +31,7 @@ class Contractor(BaseModel):
 
     def is_highly_compensated(self) -> bool:
         """Check if contractor compensation exceeds $100,000"""
-        return self.amount > 100000.0
+        return (self.amount or 0) > 100000.0
 
     @property
     def id(self) -> str:

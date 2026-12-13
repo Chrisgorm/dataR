@@ -21,7 +21,7 @@ class Officer(BaseModel):
     first_name: str = ""
     last_name: str = ""
     full_name: str = ""
-    compensation: float = 0.0
+    compensation: Optional[float] = 0.0
     tax_year: int = 0
     photo_url: Optional[str] = None
     colocator: Optional[str] = None
@@ -36,7 +36,7 @@ class Officer(BaseModel):
 
     def is_highly_compensated(self) -> bool:
         """Check if officer compensation exceeds $200,000"""
-        return self.compensation > 200000.0
+        return (self.compensation or 0) > 200000.0
 
     def build_address(self, address_line1: Optional[str] = None, address_line2: Optional[str] = None,
                       city: Optional[str] = None, state: Optional[str] = None, zip_code: Optional[str] = None,

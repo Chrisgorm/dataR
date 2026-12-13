@@ -20,7 +20,8 @@ except ImportError:
     from xpaths_990ez import XPATHS_990EZ
     from xpaths_990pf import XPATHS_990PF
 from xpath_utils import find_element
-from constants import MONEY_PATTERN, FLOAT_PATTERN
+from money import read_element
+from parse_utils import record_amount
 from typing import Optional, List, Dict, Any
 from models.address import Address
 from models.grant import Grant
@@ -67,17 +68,11 @@ def parse_grants(root, xml_filename: str, filer_ein: str, filer_name: str, tax_y
                         if amount_elem is not None:
                             break
 
-                    grantee_name = (name_elem[0].text.strip() if name_elem and name_elem[0].text else "Unknown")
-                    recipient_ein = ein_elem[0].text.strip() if ein_elem else "Unknown"
-
-                    grant_amt = 0
-                    if amount_elem and amount_elem[0].text:
-                        try:
-                            amt_text = amount_elem[0].text.strip()
-                            if amt_text:  # Only parse if not empty
-                                grant_amt = int(parse_float_field(amt_text))
-                        except (ValueError, TypeError):
-                            pass
+                    # find_element returns the element itself; a leaf element is falsy and has no [0].
+                    grantee_name = (name_elem.text or "").strip() if name_elem is not None else ""
+                    recipient_ein = ((ein_elem.text or "").strip() or None) if ein_elem is not None else None
+                    amount_reading = read_element(amount_elem)
+                    grant_amt = amount_reading.value
 
                     grant_data = {
                         'filer_ein': filer_ein,
@@ -93,26 +88,11 @@ def parse_grants(root, xml_filename: str, filer_ein: str, filer_name: str, tax_y
                     if context is not None:
                         grant_obj = Grant(**grant_data)
                         context.addObjectToDatabase(grant_obj)
+                        grant_obj.set_id_if_needed()
+                        record_amount(context, amount_reading, 'grant', 'grant_amt', grant_obj.grant_id)
                 except Exception as e:
+                    logging.error(f"Error parsing a grant in {xml_filename}: {e}")
                     continue
     except Exception as e:
         logging.error(f"Error parsing grants from {xml_filename}: {e}")
     return grants
-
-def parse_float_field(text):
-    """Parse a float from text, handling commas, dollar signs, and other formatting"""
-    if not text:
-        return 0.0
-
-    # Remove commas and dollar signs first
-    cleaned = str(text).replace(',', '').replace('$', '').strip()
-
-    # Use regex to find the first valid number pattern
-    match = FLOAT_PATTERN.search(cleaned)
-    if match:
-        try:
-            return float(match.group())
-        except ValueError:
-            pass
-
-    return 0.0

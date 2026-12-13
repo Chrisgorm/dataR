@@ -29,7 +29,7 @@ class Grant(BaseModel):
     grantee_sndx: Optional[str] = None  # Precomputed double metaphone for fuzzy matching
     grantee_name: str = ""
     recipient_ein: Optional[str] = None
-    grant_amt: float = 0.0
+    grant_amt: Optional[float] = 0.0
     tax_year: int = 0
     colocator: Optional[str] = None
     filer_colocator: Optional[str] = None
@@ -38,7 +38,7 @@ class Grant(BaseModel):
 
     def is_large_grant(self) -> bool:
         """Check if grant amount exceeds $100,000"""
-        return self.grant_amt > 100000
+        return (self.grant_amt or 0) > 100000
 
     def is_foreign_grant(self) -> bool:
         """Check if grant is to a foreign recipient"""

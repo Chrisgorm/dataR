@@ -262,19 +262,13 @@ GRANT_AMOUNT_UNION_XPATH = etree.XPath("""
 """, namespaces=NAMESPACES)
 
 # Schedule C (Political Contributions) XPath patterns
-SCHEDULE_C_XPATHS = {
-    "990": [
-        etree.XPath(".//irs:IRS990ScheduleC/irs:PoliticalCampaignActyGrp", namespaces=NAMESPACES),
-    ],
-    "990EZ": [
-        etree.XPath(".//irs:IRS990ScheduleC/irs:PoliticalCampaignActyGrp", namespaces=NAMESPACES),
-    ],
-    "990PF": [
-        etree.XPath(".//irs:IRS990ScheduleC/irs:PoliticalCampaignActyGrp", namespaces=NAMESPACES),
-        etree.XPath(".//irs:IRS990ScheduleC/irs:Section527PoliticalOrgGrp", namespaces=NAMESPACES),
-        etree.XPath(".//irs:IRS990ScheduleC/irs:NoncharitableExemptOrgSchGrp[irs:ExemptOrganizationTypeCd='527']", namespaces=NAMESPACES),
-    ],
-}
+_SCHEDULE_C_GROUPS = [
+    etree.XPath(".//irs:IRS990ScheduleC/irs:PoliticalCampaignActyGrp", namespaces=NAMESPACES),
+    etree.XPath(".//irs:IRS990ScheduleC/irs:Section527PoliticalOrgGrp", namespaces=NAMESPACES),
+    etree.XPath(".//irs:IRS990ScheduleC/irs:NoncharitableExemptOrgSchGrp[irs:ExemptOrganizationTypeCd='527']", namespaces=NAMESPACES),
+]
+# Part I-C line 5 (Section527PoliticalOrgGrp) is on Schedule C for every form, not just 990-PF.
+SCHEDULE_C_XPATHS = {"990": _SCHEDULE_C_GROUPS, "990EZ": _SCHEDULE_C_GROUPS, "990PF": _SCHEDULE_C_GROUPS}
 
 SCHEDULE_C_AMOUNT_XPATHS = [
     etree.XPath("irs:PoliticalExpendituresAmt", namespaces=NAMESPACES),

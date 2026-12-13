@@ -10,27 +10,73 @@ from xpaths_990ez import XPATHS_990EZ
 from xpaths_990pf import XPATHS_990PF
 from xpaths import SCHEDULE_C_XPATHS, SCHEDULE_C_AMOUNT_XPATHS, SCHEDULE_C_RECIPIENT_XPATHS, SCHEDULE_C_EIN_XPATHS, SCHEDULE_L_XPATHS
 from xpath_utils import find_element
-from constants import MONEY_PATTERN, FLOAT_PATTERN
+from money import read_element
 from typing import Optional, List, Dict, Any
 from models.address import Address
 from models.political_contribution import PoliticalContribution
 from logging_utils import log_error, log_debug
 
+def record_amount(context, reading, record_type, field_name, record_id=None, charity=None):
+    """Send a non-OK amount to the review group. Returns reading.value either way."""
+    if context is not None and reading.needs_review:
+        from models import AmountReview
+        charity = charity or context.getCharity()
+        context.addObjectToDatabase(AmountReview(
+            xml_name=getattr(charity, 'xml_name', '') or '',
+            filer_ein=getattr(charity, 'ein', '') or '',
+            tax_year=getattr(charity, 'tax_year', 0) or 0,
+            record_type=record_type,
+            record_id=record_id,
+            field_name=field_name,
+            raw_text=reading.raw,
+            parsed_value=reading.value,
+            status=reading.status,
+        ))
+    return reading.value
+
+
+def first_amount(elements, context, field, record_type='charity'):
+    """First readable amount among several candidate elements. Returns (value, found_any)."""
+    first_bad = None
+    for elem in elements:
+        reading = read_element(elem)
+        if reading.value is not None:
+            return record_amount(context, reading, record_type, field), True
+        if first_bad is None:
+            first_bad = reading
+    if first_bad is not None:
+        record_amount(context, first_bad, record_type, field)
+        return None, True
+    return None, False
+
+
+def officer_entry(name_elem, comp_elem, elem, charity):
+    """One listed officer, paid or not. None only when there is no name to list."""
+    name_text = (name_elem.text or "").strip() if name_elem is not None else ""
+    if not name_text:
+        return None
+    first_name, last_name = parse_name_fast(clean_name(name_text))
+    reading = read_element(comp_elem)
+    return {
+        "first_name": first_name,
+        "last_name": last_name,
+        "full_name": name_text,
+        "amount": reading.value,
+        "reading": reading,
+        "ein": charity.ein,
+        "charity_name": charity.filer_name or 'Unknown',
+        "tax_year": charity.tax_year,
+        "element": elem,
+    }
+
+
 def parse_int_field(root, xpaths_dict, field, namespaces, xml_filename, context, xpath_cache, xpath_match_stats, verbose=False):
+    """A charity-level amount. None when the filing has no readable number for it."""
     elem = find_element(root, xpaths_dict[field], namespaces, xpath_cache=xpath_cache, field=field, form_type=context.getCharity().form_type if context.getCharity() else 'Unknown', log_error=log_error, xpath_match_stats=xpath_match_stats)
-    if elem is not None:
-        text = elem.text.strip() if elem.text else ""
-        if text.upper() == "RESTRICTED":
-            # Skip RESTRICTED values silently
-            return 0
-        try:
-            value = int(text)
-            if verbose:
-                log_error(f"Parsed int field {field}: {value} for EIN {context.getCharity().ein if context.getCharity() else 'Unknown'} in {xml_filename}")
-            return value
-        except (ValueError, AttributeError):
-            log_error(f"Invalid int value for field {field}: {text} in {xml_filename}")
-    return 0
+    reading = read_element(elem)
+    if verbose:
+        log_error(f"Parsed amount field {field}: {reading} in {xml_filename}")
+    return record_amount(context, reading, 'charity', field)
 
 def parse_string_field(root, xpaths_dict, field, namespaces, xml_filename, context, xpath_cache, xpath_match_stats, verbose=False, default=None, return_element=False):
     elem = find_element(root, xpaths_dict[field], namespaces, xpath_cache=xpath_cache, field=field, form_type=context.getCharity().form_type if context.getCharity() else 'Unknown', log_error=log_error, xpath_match_stats=xpath_match_stats)
@@ -83,24 +129,6 @@ def parse_name_fast(name):
         first = hn.first or 'Unknown'
         last = hn.last or 'Unknown'
         return first, last
-
-def parse_float_field(text):
-    """Parse a float from text, handling commas, dollar signs, and other formatting"""
-    if not text:
-        return 0.0
-
-    # Remove commas and dollar signs first
-    cleaned = str(text).replace(',', '').replace('$', '').strip()
-
-    # Use regex to find the first valid number pattern
-    match = FLOAT_PATTERN.search(cleaned)
-    if match:
-        try:
-            return float(match.group())
-        except ValueError:
-            pass
-
-    return 0.0
 
 def split_zip_code(zip_code_str):
     """

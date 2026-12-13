@@ -1,6 +1,7 @@
 import os
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from money import read_amount
 import csv
 import threading
 
@@ -72,15 +73,8 @@ def parse_xml_file(file_path, ein_to_year):
 
     for recipient in recipient_tables:
         cash_grant_amt_elem = recipient.find("{http://www.irs.gov/efile}CashGrantAmt")
-        if cash_grant_amt_elem is None:
-            continue
-        try:
-            from parse_utils import parse_float_field
-            grant_amt = int(parse_float_field(cash_grant_amt_elem.text.strip()))
-        except (TypeError, ValueError):
-            continue
-        if grant_amt <= 0:
-            continue
+        reading = read_amount(cash_grant_amt_elem.text if cash_grant_amt_elem is not None else None,
+                              present=cash_grant_amt_elem is not None)
 
         grant_ein_elem = recipient.find("{http://www.irs.gov/efile}RecipientEIN")
         if grant_ein_elem is None or not grant_ein_elem.text:
@@ -88,7 +82,7 @@ def parse_xml_file(file_path, ein_to_year):
 
         grant_ein = grant_ein_elem.text.strip()
         file_counter_local.entries += 1
-        results.append((filer_ein, filer_name, grant_ein, grant_amt))
+        results.append((filer_ein, filer_name, grant_ein, reading.value, reading.raw, reading.status))
 
     return results
 
@@ -123,7 +117,7 @@ def main(ein_to_year, input_dir, output_csv, max_workers=8):
     # Write results to CSV
     with open(output_csv, mode="w", newline="", encoding="utf-8") as csvfile:
         writer = csv.writer(csvfile)
-        writer.writerow(["filer_ein", "filer_name", "grant_ein", "grant_amt"])
+        writer.writerow(["filer_ein", "filer_name", "grant_ein", "grant_amt", "grant_amt_text", "grant_amt_status"])
         for row in all_grants:
             writer.writerow(row)
 

@@ -44,6 +44,9 @@ class PhotoProducer(BaseProducer):
             WHERE o.master_id IS NULL
             AND (o.photo_url IS NULL OR o.photo_url = '')
             AND o.first_name IS NOT NULL AND o.last_name IS NOT NULL
+            AND EXISTS (SELECT 1 FROM Officers p
+                        WHERE (p.officer_id = o.officer_id OR p.master_id = o.officer_id)
+                        AND p.compensation > 0)
             ORDER BY o.last_name, o.first_name
             LIMIT ? OFFSET ?
         """
@@ -96,6 +99,9 @@ class PhotoProducer(BaseProducer):
             WHERE o.master_id IS NULL
             AND (o.photo_url IS NULL OR o.photo_url = '')
             AND o.first_name IS NOT NULL AND o.last_name IS NOT NULL
+            AND EXISTS (SELECT 1 FROM Officers p
+                        WHERE (p.officer_id = o.officer_id OR p.master_id = o.officer_id)
+                        AND p.compensation > 0)
         """
         result = self.db_ops.execute_query(query).fetchone()
         count = result[0] if result else 0
