@@ -1,0 +1,14 @@
+# A paged JSON API. Pages are cached, so a re-run does not refetch them.
+name: commits
+source:
+  uri: https://api.github.com/repos/Chrisgorm/dataR/commits
+  options:
+    params: {per_page: 100}
+    headers: {Authorization: "Bearer ${GITHUB_TOKEN}"}
+    pagination: {max_pages: 5}
+scale:
+  mode: small
+aggregate:
+  group_by: [commit_author_name]
+  time_column: commit_author_date
+  time_grain: week

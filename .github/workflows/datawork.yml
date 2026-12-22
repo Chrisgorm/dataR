@@ -1,0 +1,19 @@
+name: datawork
+
+on:
+  pull_request:
+    paths: ["datawork/**", ".github/workflows/datawork.yml"]
+  push:
+    branches: [master]
+    paths: ["datawork/**"]
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e 'datawork[dev]'
+      - run: pytest datawork/tests -q

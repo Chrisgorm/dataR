@@ -107,6 +107,9 @@ exclude:
   - charity
   - pa
   - 990tools
+  # Python dataset-workflow tool and the run folders it writes.
+  - datawork
+  - datawork_runs
   - python
   - browse/test
   - vitest.config.js

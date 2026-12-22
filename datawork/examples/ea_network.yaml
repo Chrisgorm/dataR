@@ -1,0 +1,17 @@
+# The EA explorer's edges with names joined on, drawn as a network and a search table.
+# Run from the repo root:  datawork run datawork/examples/ea_network.yaml
+name: ea_network
+source:
+  uri: >-
+    sql:SELECT s.label AS source_name, t.label AS target_name, e.relation, e.edge_class
+    FROM 'ea-explorer/data/edges.csv' e
+    JOIN 'ea-explorer/data/nodes.csv' s ON s.id = e.source
+    JOIN 'ea-explorer/data/nodes.csv' t ON t.id = e.target
+scale:
+  mode: small
+aggregate:
+  group_by: [edge_class]
+outputs:
+  designs: [network, table, report]
+designs:
+  network: {source: source_name, target: target_name, max_nodes: 300}
