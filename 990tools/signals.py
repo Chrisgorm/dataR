@@ -291,8 +291,8 @@ def run_signals(conn, run_id=None, revocation_path=None):
 if __name__ == "__main__":
     import json
     import sys
-    import duckdb
+    from db_open import open_db
     from review_schema import ensure_review_schema
-    con = duckdb.connect(sys.argv[1])
+    con = open_db(sys.argv[1], write=True)
     ensure_review_schema(con)
     print(json.dumps(run_signals(con), indent=2))

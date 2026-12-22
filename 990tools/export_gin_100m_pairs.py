@@ -2,7 +2,8 @@
 """Write gin_phonebook_100m_pairs.tsv (ghost name → suggested EIN, ≥ $100M)."""
 
 from pathlib import Path
-import duckdb
+
+from db_open import open_db
 
 DB = Path(__file__).resolve().parent / "irs990.duckdb"
 OUT = Path(__file__).resolve().parent / "gin_phonebook_100m_pairs.tsv"
@@ -43,7 +44,7 @@ COPY (
 
 
 def main() -> None:
-    con = duckdb.connect(str(DB), read_only=True)
+    con = open_db(DB)
     con.execute(SQL.replace("__OUT__", str(OUT)))
     print(f"Wrote {OUT} lines={sum(1 for _ in OUT.open())}")
 

@@ -20,7 +20,7 @@ import argparse
 import sys
 from pathlib import Path
 
-import duckdb
+from db_open import open_db
 
 SQL_DIR = Path(__file__).resolve().parent
 SETUP_SQL = (SQL_DIR / "charity_name_gin_backfill.sql").read_text()
@@ -42,7 +42,7 @@ def main() -> int:
         return 1
 
     read_only = not args.apply
-    con = duckdb.connect(str(db), read_only=read_only)
+    con = open_db(db, write=not read_only)
     print(f"DB {db} read_only={read_only}")
     con.execute(SETUP_SQL)
     n_keys = con.execute("SELECT COUNT(*) FROM gin_unique").fetchone()[0]

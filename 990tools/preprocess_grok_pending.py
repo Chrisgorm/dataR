@@ -166,9 +166,9 @@ def main() -> int:
     global_config.db_path = args.db_path
 
     if args.dry_run:
-        import duckdb
+        from db_open import open_db
 
-        con = duckdb.connect(args.db_path, read_only=True)
+        con = open_db(args.db_path)
         status_sql, status_params = _status_sql(statuses)
         pending = con.execute(
             f"SELECT COUNT(*) FROM Geocoding WHERE {status_sql}",

@@ -9,8 +9,7 @@ Printed at the end of irs990processor.py and doEverything.sh, and on its own:
 
 import sys
 
-import duckdb
-
+from db_open import open_db
 from fec_processor import missing_fec_files
 
 RERUN_FEC = "FEC_MISSING_ONLY=1 python irs990processor.py --step fec --final-dir <same as this run>"
@@ -49,6 +48,6 @@ def print_run_summary(db_ops):
 
 
 if __name__ == "__main__":
-    con = duckdb.connect(sys.argv[1] if len(sys.argv) > 1 else "irs990.duckdb", read_only=True)
+    con = open_db(sys.argv[1] if len(sys.argv) > 1 else "irs990.duckdb")
     for line in summary_lines(con):
         print(line)

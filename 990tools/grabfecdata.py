@@ -1,10 +1,11 @@
-import duckdb
 import urllib.request
 import pathlib
 import logging
 import subprocess
 import shutil
 from typing import Dict, List, Tuple
+
+from db_open import open_db
 
 # ====================== CONFIG ======================
 DATA_DIR = pathlib.Path("fec_bulk_data")
@@ -39,7 +40,7 @@ for c in CYCLES:
 
 DATA_DIR.mkdir(exist_ok=True)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
-conn = duckdb.connect(DB_PATH)
+conn = open_db(DB_PATH, write=True)
 
 def get_fec_header(header_base: str) -> str:
     url = f"https://www.fec.gov/files/bulk-downloads/data_dictionaries/{header_base}_header_file.csv"

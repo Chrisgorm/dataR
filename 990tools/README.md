@@ -241,6 +241,18 @@ The new processor replaces these scripts:
 
 Data flows are now stored in SQLite instead of intermediate TSV files, enabling more complex queries and relationships.
 
+## Opening the database from a tool
+
+Every tool opens `irs990.duckdb` through `db_open.open_db`: read-only unless
+the tool writes (`write=True`), with the same memory and thread limits as the
+pipeline (`DUCKDB_MEMORY_LIMIT`, default 6GB; `DUCKDB_THREADS`, default 4).
+
+DuckDB lets no other process open the file while one is writing to it, not even
+to read. A tool started during a pipeline run therefore stops with "in use by
+process N, most likely the pipeline. Try again when it finishes" instead of a
+raw lock error. `test_db_open.py` fails if a tool calls `duckdb.connect` on a
+file directly.
+
 ## Testing
 
 Run unit tests:

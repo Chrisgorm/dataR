@@ -40,6 +40,10 @@ from urllib.parse import quote_plus
 
 import duckdb
 from mako.template import Template
+import sys
+
+sys.path.append(str(Path(__file__).resolve().parents[1]))  # 990tools, for db_open
+from db_open import open_db  # noqa: E402
 
 DEFAULT_DB = "/Volumes/Data/final/irs990.duckdb.geolocate"
 DEFAULT_FINAL_DIR = "/Volumes/Data/final"
@@ -872,7 +876,7 @@ def write_report(
     if lat_long and slice_by != "colocator":
         raise ValueError("--lat-long only applies with --slice-by colocator")
 
-    conn = duckdb.connect(db_path, read_only=True)
+    conn = open_db(db_path)
     try:
         mode = resolve_slice_mode(slice_by, conn, lat_long=lat_long)
         output_dir.mkdir(parents=True, exist_ok=True)

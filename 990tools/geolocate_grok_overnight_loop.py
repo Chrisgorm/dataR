@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import duckdb
+from db_open import open_db
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = "/Volumes/Data/final/irs990.duckdb"
@@ -87,7 +87,7 @@ def should_stop() -> bool:
 
 def fetch_db_counts() -> Dict[str, int]:
     try:
-        con = duckdb.connect(DB_PATH, read_only=True)
+        con = open_db(DB_PATH)
         rows = con.execute("""
             SELECT geocoding_status, COUNT(*)::BIGINT
             FROM Geocoding
@@ -250,7 +250,7 @@ def kick_iter(iter_num: int, batch_size: int) -> Tuple[int, Path]:
 def export_failures(since: str, out_path: Path) -> int:
     import csv
 
-    con = duckdb.connect(DB_PATH, read_only=True)
+    con = open_db(DB_PATH)
     rows = con.execute(
         """
         SELECT geocoding_id, geocoding_status, canonical_address, normalized_address
@@ -350,7 +350,7 @@ def mine_and_apply_patterns(iter_num: int, since: str) -> Dict[str, Any]:
     log(f"iter-{iter_num} mined {n} failures → {out.name} clusters={clusters}")
 
     added: List[str] = []
-    con = duckdb.connect(DB_PATH, read_only=True)
+    con = open_db(DB_PATH)
     for name, like, regex, colocator, min_pending in AUTO_PATTERN_RULES:
         pending = con.execute(
             "SELECT COUNT(*) FROM Geocoding WHERE geocoding_status='pending_api' AND LOWER(canonical_address) LIKE ?",

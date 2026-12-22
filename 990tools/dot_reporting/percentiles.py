@@ -19,6 +19,11 @@ from __future__ import annotations
 import bisect
 from dataclasses import dataclass
 from typing import Any, Iterable, Sequence
+import sys
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[1]))  # 990tools, for db_open
+from db_open import open_db  # noqa: E402
 
 
 DEFAULT_PROBS = (0.5, 0.75, 0.9, 0.95, 0.99, 0.999)
@@ -284,8 +289,6 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     import os
 
-    import duckdb
-
     p = argparse.ArgumentParser(
         description="Population percentiles for DOT/Medicare threshold design"
     )
@@ -306,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     probs = [float(x.strip()) for x in args.probs.split(",") if x.strip()]
 
-    con = duckdb.connect(args.db_path, read_only=True)
+    con = open_db(args.db_path)
     keys = (
         list(DOMAIN_METRIC_SQL.keys())
         if args.metric == "all"

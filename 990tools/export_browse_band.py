@@ -20,7 +20,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-import duckdb
+from db_open import open_db
 
 from dot_reporting.grant_suppress import is_suppressed_sql, subsidy_graph_key
 
@@ -524,7 +524,7 @@ def main() -> int:
     T = args.threshold
     print(f"DB {db} T=${T:,} dest={dest}", flush=True)
 
-    con = duckdb.connect(str(db), read_only=True)
+    con = open_db(db)
     con.execute("SET threads TO 8")
     stats = build_band_tables(con, T)
     n_ein, n_gin, n_sub, sink, n_edge, n_lo, kinds = (

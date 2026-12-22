@@ -10,6 +10,10 @@ from typing import Any
 
 from generate_address_reports import slugify_address  # type: ignore
 from map_points import parse_ll, parse_zip5, zip_from_text  # type: ignore
+import sys
+
+sys.path.append(str(Path(__file__).resolve().parents[1]))  # 990tools, for db_open
+from db_open import open_db  # noqa: E402
 
 
 def _round_half_away(n: float) -> float:
@@ -626,8 +630,6 @@ if __name__ == "__main__":
     import argparse
     import os
 
-    import duckdb
-
     ap = argparse.ArgumentParser(description="Rebuild Widen: links on existing reports")
     ap.add_argument(
         "--reports-dir",
@@ -638,7 +640,7 @@ if __name__ == "__main__":
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     reports = args.reports_dir.expanduser().resolve()
-    conn = duckdb.connect(args.db_path, read_only=True)
+    conn = open_db(args.db_path)
     try:
         s = refresh_widen_in_reports(reports, conn, dry_run=args.dry_run)
         print(f"Done pages={s['pages']} updated={s['updated']} skipped={s['skipped']}")

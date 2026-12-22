@@ -22,7 +22,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-import duckdb
+from db_open import open_db
 
 from bmf_fuzzy_candidate_matcher import (
     build_exact_core_phonebook,
@@ -92,7 +92,7 @@ def main() -> int:
         print(f"DB not found: {db}", file=sys.stderr)
         return 1
 
-    con = duckdb.connect(str(db), read_only=not args.apply)
+    con = open_db(db, write=args.apply)
     print(f"DB {db} read_only={not args.apply}", flush=True)
 
     print("Loading BMF…", flush=True)

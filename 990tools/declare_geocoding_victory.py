@@ -31,6 +31,8 @@ from typing import Any, Dict, List, Tuple
 
 import duckdb
 
+from db_open import open_db
+
 from constants import (
     GEOCODING_GROK_MIN_ADDRESS_COUNT,
     GEOCODING_STATUS_PENDING_API,
@@ -295,7 +297,7 @@ def main() -> int:
     if args.dry_run:
         log("DRY RUN — no writes")
 
-    con = duckdb.connect(args.db_path)
+    con = open_db(args.db_path, write=True)
     try:
         if args.undo:
             n = undo_tail(con, dry_run=args.dry_run)

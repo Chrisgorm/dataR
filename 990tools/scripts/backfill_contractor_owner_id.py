@@ -28,6 +28,9 @@ from pathlib import Path
 
 import duckdb
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))  # 990tools, for db_open
+from db_open import open_db  # noqa: E402
+
 DEFAULT_DB = "/Volumes/Data/final/irs990.duckdb"
 
 
@@ -196,7 +199,7 @@ def main() -> int:
         return 1
 
     # Writer connection
-    conn = duckdb.connect(str(db))
+    conn = open_db(db, write=True)
     try:
         backfill(conn, dry_run=args.dry_run)
     finally:

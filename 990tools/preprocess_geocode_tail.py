@@ -128,8 +128,8 @@ def main() -> int:
 
     pending = 0
     if args.dry_run:
-        import duckdb
-        con = duckdb.connect(args.db_path, read_only=True)
+        from db_open import open_db
+        con = open_db(args.db_path)
         pending = con.execute(
             "SELECT COUNT(*) FROM Geocoding WHERE geocoding_status = ?",
             [GEOCODING_STATUS_TAIL],

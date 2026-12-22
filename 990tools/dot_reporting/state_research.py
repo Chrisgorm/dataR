@@ -25,6 +25,9 @@ from typing import Any
 
 import duckdb
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))  # 990tools, for db_open
+from db_open import open_db as _open_db  # noqa: E402
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_DB = "/Volumes/Data/final/irs990.duckdb"
 DEFAULT_OUT = SCRIPT_DIR / "reports" / "state_cluster_research.json"
@@ -94,11 +97,7 @@ def open_db(path: str, retries: int = 8, delay: float = 5.0) -> duckdb.DuckDBPyC
     last = None
     for i in range(retries):
         try:
-            return duckdb.connect(
-                path,
-                read_only=True,
-                config={"memory_limit": "8GB", "threads": "2"},
-            )
+            return _open_db(path, settings={"memory_limit": "8GB", "threads": "2"})
         except Exception as e:
             last = e
             print(f"  open retry {i+1}/{retries}: {e}", flush=True)
@@ -107,7 +106,7 @@ def open_db(path: str, retries: int = 8, delay: float = 5.0) -> duckdb.DuckDBPyC
     geo = path + ".geolocate" if not path.endswith(".geolocate") else path
     if geo != path and os.path.exists(geo):
         print(f"  trying fallback {geo}", flush=True)
-        return duckdb.connect(geo, read_only=True, config={"memory_limit": "8GB", "threads": "2"})
+        return _open_db(geo, settings={"memory_limit": "8GB", "threads": "2"})
     raise last  # type: ignore
 
 

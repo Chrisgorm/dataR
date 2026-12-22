@@ -11,6 +11,8 @@ from pathlib import Path
 
 import duckdb
 
+from db_open import open_db
+
 from constants import DEFAULT_FINAL_DIR, GEOCODING_STATUS_PENDING_API
 
 
@@ -173,7 +175,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Count only; do not update")
     args = parser.parse_args()
 
-    con = duckdb.connect(args.db)
+    con = open_db(args.db, write=True)
     try:
         total, matched = count_candidates(con, nppes_only=args.nppes_only)
         scope = "nppes" if args.nppes_only else "all pending_api"

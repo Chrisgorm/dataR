@@ -11,7 +11,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
-import duckdb
+from db_open import open_db
 
 from constants import DEFAULT_FINAL_DIR, GEOCODING_STATUS_PENDING_API
 
@@ -117,7 +117,7 @@ def _is_us_address(addr: str) -> bool:
 
 
 def load_source_rows(db_path: str) -> Dict[str, List[Tuple[str, int]]]:
-    con = duckdb.connect(db_path, read_only=True)
+    con = open_db(db_path)
     by_source: Dict[str, List[Tuple[str, int]]] = defaultdict(list)
     rows = con.execute(
         """
