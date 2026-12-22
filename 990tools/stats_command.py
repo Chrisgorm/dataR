@@ -4,16 +4,17 @@ stats_command.py - Command-line tool to generate database statistics reports
 
 Usage:
   python stats_command.py <step_name> [notes]
-  python stats_command.py after_address --db-path /Volumes/Data/final/irs990.duckdb
+  python stats_command.py after_address --db-path ~/irs990_data/final/irs990.duckdb
 """
 
+import paths
 import argparse
 import os
 import sys
 
 from database_operations import DatabaseOperations
 
-DEFAULT_FINAL_DIR = "/Volumes/Data/final"
+DEFAULT_FINAL_DIR = paths.FINAL_DIR
 
 
 def resolve_db_path(explicit: str | None) -> str:

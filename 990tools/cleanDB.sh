@@ -1,2 +1,3 @@
-#!/bin/sh
-rm /Volumes/Data/final/irs990.duckdb
+#!/usr/bin/env bash
+. "$(dirname "$0")/env.sh"
+rm "$IRS990_DB_PATH"

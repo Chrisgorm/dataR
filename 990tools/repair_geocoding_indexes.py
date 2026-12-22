@@ -15,6 +15,7 @@ Census pagination uses geocoding_id; indexes are not needed during the run.
 """
 from __future__ import annotations
 
+import paths
 import argparse
 import os
 import shutil
@@ -143,7 +144,7 @@ def replay_wal(db_path: str, *, checkpoint: bool = True) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", default="/Volumes/Data/final/irs990.duckdb")
+    parser.add_argument("--db", default=paths.DB_PATH)
     parser.add_argument(
         "--wal-dest",
         help="Explicit path to move WAL to (default: <db>.wal.corrupt_YYYYMMDD_HHMMSS)",

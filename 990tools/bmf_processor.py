@@ -39,20 +39,7 @@ class BmfProducer(BaseProcessor):
         else:
             log_info(f"Downloading {len(missing)} missing BMF files...")
             for i in missing:
-                csv_path = self.bmf_dir / f"eo{i}.csv"
-                gz_path = self.bmf_dir / f"eo{i}.csv.gz"
-
-                url = f"https://www.irs.gov/pub/irs-soi/eo{i}.csv"
-                log_info(f"Downloading eo{i}.csv...")
-
-                # Download directly as .csv
-                subprocess.run(["curl", "-L", "-o", str(csv_path), url], check=True)
-
-                # Then gzip it to save space
-                log_info(f"Compressing eo{i}.csv to save space...")
-                subprocess.run(["gzip", "-f", str(csv_path)], check=True)
-
-                log_info(f"eo{i}.csv downloaded and compressed successfully")
+                self._download_one(i)
 
         # 2. Check if BMF table exists and has data
         with self.db_ops.acquire_write_conn() as conn:
@@ -96,8 +83,39 @@ class BmfProducer(BaseProcessor):
             final_count = conn.execute("SELECT COUNT(*) FROM BMF").fetchone()[0]
             log_info(f"BMF ingest complete – loaded {final_count:,} records")
     
+    def _download_one(self, i: int):
+        """Fetch eo{i}.csv into a .part file first, so a failed or partial download
+        never leaves an eo{i}.csv.gz behind that the next run would trust and ingest."""
+        url = f"https://www.irs.gov/pub/irs-soi/eo{i}.csv"
+        part = self.bmf_dir / f"eo{i}.csv.part"
+        csv_path = self.bmf_dir / f"eo{i}.csv"
+        log_info(f"Downloading eo{i}.csv...")
+        # -f: an HTTP error page is a failure, not a CSV to ingest.
+        result = subprocess.run(
+            ["curl", "-fsSL", "--retry", "3", "--connect-timeout", "30", "-o", str(part), url],
+            capture_output=True, text=True)
+        if result.returncode != 0:
+            part.unlink(missing_ok=True)
+            raise RuntimeError(
+                f"Could not download {url} (curl exit {result.returncode}: {result.stderr.strip()}). "
+                f"Download eo1.csv..eo4.csv by hand, gzip them, and put them in {self.bmf_dir}")
+        part.rename(csv_path)
+        subprocess.run(["gzip", "-f", str(csv_path)], check=True)
+        log_info(f"eo{i}.csv downloaded and compressed successfully")
+
     def _feed_thread(self, work_queue, max_files: Optional[int], num_producers: int):
-        """Producer thread: builds small batches and puts them on the queue."""
+        """Producer thread. Always sends its sentinels, even on error, or the consumer
+        would wait for them forever."""
+        try:
+            self._feed(work_queue, max_files)
+        except BaseException as e:
+            self.error = e
+            log_error(f"BMF producer failed: {e}")
+        finally:
+            for i in range(num_producers):
+                work_queue.put(WorkUnit.sentinel(i))
+
+    def _feed(self, work_queue, max_files: Optional[int]):
         self._ensure_bmf_table()
 
         last_ein = self.db_ops.get_last_bmf_ein()
@@ -111,6 +129,8 @@ class BmfProducer(BaseProcessor):
 
         while True:
             if max_files and processed >= max_files:
+                break
+            if self.stop.is_set():
                 break
 
             query = """
@@ -170,10 +190,6 @@ class BmfProducer(BaseProcessor):
             work_queue.put(WorkUnit.batch(context))   # Send batch to consumer
             last_ein = rows[-1][0]
 
-        # Send sentinels to tell consumer we're done
-        for i in range(num_producers):
-            work_queue.put(WorkUnit.sentinel(i))
-
         log_info(f"BmfProducer completed – sent {processed:,} records in batches")
 
 
@@ -190,10 +206,17 @@ class BmfConsumer(BaseProcessor):
                 result_queue.task_done()
                 continue
 
-            if item.type == 'batch':
+            # After a failure keep draining to the sentinel, so the producer is never
+            # left blocked, but save nothing more.
+            if item.type == 'batch' and self.error is None:
                 context: PendingDatabaseContext = item.data
-                context.save_to_database(self.db_ops)
-                log_info(f"Consumer saved a batch of {context.getTotalObjectCount():,} records")
+                try:
+                    context.save_to_database(self.db_ops)
+                    log_info(f"Consumer saved a batch of {context.getTotalObjectCount():,} records")
+                except BaseException as e:
+                    self.error = e
+                    self.stop.set()
+                    log_error(f"BMF consumer failed: {e}")
 
             result_queue.task_done()
 
@@ -205,6 +228,9 @@ class BmfProcessor(BaseProcessor):
         super().__init__(db_ops)
         self.producer = BmfProducer(db_ops)
         self.consumer = BmfConsumer(db_ops)
+        # The consumer sets this on failure so the producer stops reading the BMF table.
+        self.producer.stop = self.consumer.stop = threading.Event()
+        self.producer.error = self.consumer.error = None
 
     def fetch_and_ingest(self, max_files: Optional[int] = None) -> int:
         """Entry point – uses 1-producer + 1-consumer pattern."""
@@ -235,6 +261,10 @@ class BmfProcessor(BaseProcessor):
         # Wait for both to finish
         producer_thread.join()
         consumer_thread.join()
+
+        for side in (self.producer, self.consumer):
+            if side.error is not None:
+                raise RuntimeError(f"BMF step failed: {side.error}") from side.error
 
         log_info("BMF processing completed")
         return 0   # We don't return a precise count here; check logs or add counter if needed

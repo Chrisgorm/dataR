@@ -3,9 +3,10 @@
 # Stable (undated) suite paths for public deploy (grumpytechbro.com).
 set -u
 cd "$(dirname "$0")/.."
+. ./env.sh
 ROOT="$(pwd)"
 DR="dot_reporting"
-DB="${IRS990_DB_PATH:-/Volumes/Data/final/irs990.duckdb}"
+DB="$IRS990_DB_PATH"
 TS=$(date +%Y%m%d_%H%M%S)
 LOG="${MATRIX_LOG:-$DR/full_regen_${TS}.log}"
 failed=0

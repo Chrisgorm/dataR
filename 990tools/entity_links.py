@@ -73,7 +73,9 @@ def link_grant_recipients(conn, run_id):
             SELECT coalesce(source_key, CAST(grant_id AS VARCHAR)) AS gkey, grantee_name,
                    org_name_key(grantee_name) AS name_key, loose_colocator, recipient_ein_backfilled
             FROM Grants
-            WHERE NOT (recipient_ein IS NOT NULL AND length(recipient_ein) = 9 AND ein_problem(recipient_ein) IS NULL)
+            -- grant_match overwrites recipient_ein, so ask what was filed.
+            WHERE NOT coalesce(length(coalesce(recipient_ein_filed, recipient_ein)) = 9
+                               AND ein_problem(coalesce(recipient_ein_filed, recipient_ein)) IS NULL, false)
         ), cands AS (
             SELECT g.gkey, g.grantee_name, g.name_key, g.recipient_ein_backfilled, o.ein,
                    bool_or(g.loose_colocator IS NOT NULL AND g.loose_colocator = o.loose_colocator) AS same_town,

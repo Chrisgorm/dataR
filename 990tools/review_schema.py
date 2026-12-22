@@ -31,6 +31,10 @@ VALID_EIN_PREFIXES = (
 
 SOURCE_KEY_TABLES = ("Grants", "Officers", "Contractors", "PoliticalContributions")
 
+# recipient_ein is a working key that grant_match overwrites. These keep what was filed
+# and which step inferred the rest.
+GRANT_EIN_COLUMNS = ("recipient_ein_filed", "recipient_ein_match", "recipient_ein_source")
+
 # Words dropped from an organization name before comparing. FOUNDATION and FUND
 # are deliberately not here: "X Foundation" and "X Fund" are often different EINs.
 ORG_NAME_NOISE = ("THE", "INC", "INCORPORATED", "CORP", "CORPORATION", "CO", "COMPANY",
@@ -131,6 +135,16 @@ CREATE TABLE IF NOT EXISTS IrsRevocations (
 """
 
 
+def reset_matched_eins(conn):
+    """Put recipient_ein back to what was filed wherever grant_match filled it in.
+
+    The matching steps treat recipient_ein as known. Without this, a second run spreads
+    the first run's guesses and synthetic ids to other grants as if they were filed.
+    NULL, not '': grant_match only fills in NULL."""
+    conn.execute("UPDATE Grants SET recipient_ein = nullif(recipient_ein_filed, ''), recipient_ein_match = NULL "
+                 "WHERE recipient_ein_match IS NOT NULL")
+
+
 def _sql_list(words):
     return "|".join(words)
 
@@ -187,8 +201,9 @@ SELECT 'charity' AS record_type, xml_name AS record_key, xml_name, ein, 'ein' AS
 FROM Charities WHERE ein_problem(ein) IS NOT NULL
 UNION ALL
 SELECT 'grant', coalesce(source_key, CAST(grant_id AS VARCHAR)), split_part(source_key, '#', 1), filer_ein,
-       'recipient_ein', recipient_ein, ein_problem(recipient_ein)
-FROM Grants WHERE ein_problem(recipient_ein) IS NOT NULL
+       'recipient_ein', coalesce(recipient_ein_filed, recipient_ein),
+       ein_problem(coalesce(recipient_ein_filed, recipient_ein))
+FROM Grants WHERE ein_problem(coalesce(recipient_ein_filed, recipient_ein)) IS NOT NULL
 UNION ALL
 SELECT 'contractor', coalesce(source_key, CAST(contractor_id AS VARCHAR)), split_part(source_key, '#', 1), filer_ein,
        'ein', ein, ein_problem(ein)
@@ -199,25 +214,36 @@ SELECT 'political_contribution', coalesce(source_key, CAST(political_id AS VARCH
 FROM PoliticalContributions WHERE ein_problem(recipient_ein) IS NOT NULL;
 
 -- One accepted link per grant at most (entity_links.py guarantees it); the
--- filed EIN always wins when it is valid.
+-- filed EIN always wins when it is valid. recipient_ein is NOT the filed EIN once
+-- grant_match has run. resolved_by 'unknown_legacy' is a row loaded before
+-- recipient_ein_filed existed, where a filed and an inferred EIN look the same.
 CREATE OR REPLACE VIEW GrantRecipientEin AS
+WITH g AS (
+    SELECT *,
+           CASE WHEN length(recipient_ein_filed) = 9 AND ein_problem(recipient_ein_filed) IS NULL
+                THEN recipient_ein_filed END AS ok_filed,
+           CASE WHEN length(recipient_ein) = 9 AND ein_problem(recipient_ein) IS NULL
+                     AND recipient_ein_filed IS NULL AND recipient_ein_match IS NULL
+                THEN recipient_ein END AS ok_legacy,
+           CASE WHEN length(recipient_ein) = 9 AND ein_problem(recipient_ein) IS NULL
+                     AND recipient_ein_match NOT IN ('foreign', 'synthetic', 'geo_fallback')
+                THEN recipient_ein END AS ok_matched,
+           CASE WHEN length(recipient_ein_backfilled) = 9 AND ein_problem(recipient_ein_backfilled) IS NULL
+                THEN recipient_ein_backfilled END AS ok_backfilled
+    FROM Grants
+)
 SELECT g.grant_id, g.source_key, g.filer_ein, g.tax_year, g.grantee_name, g.grant_amt,
        g.recipient_ein AS recipient_ein_as_stored,
+       g.recipient_ein_filed,
+       coalesce(g.ok_filed, g.ok_legacy, l.b_key, g.ok_matched, g.ok_backfilled) AS recipient_ein_resolved,
        CASE
-           WHEN g.recipient_ein IS NOT NULL AND length(g.recipient_ein) = 9 AND ein_problem(g.recipient_ein) IS NULL
-               THEN g.recipient_ein
-           WHEN l.b_key IS NOT NULL THEN l.b_key
-           WHEN g.recipient_ein_backfilled IS NOT NULL AND ein_problem(g.recipient_ein_backfilled) IS NULL
-               THEN g.recipient_ein_backfilled
-       END AS recipient_ein_resolved,
-       CASE
-           WHEN g.recipient_ein IS NOT NULL AND length(g.recipient_ein) = 9 AND ein_problem(g.recipient_ein) IS NULL
-               THEN 'filed'
+           WHEN g.ok_filed IS NOT NULL THEN 'filed'
+           WHEN g.ok_legacy IS NOT NULL THEN 'unknown_legacy'
            WHEN l.b_key IS NOT NULL THEN 'link:' || l.rule
-           WHEN g.recipient_ein_backfilled IS NOT NULL AND ein_problem(g.recipient_ein_backfilled) IS NULL
-               THEN 'legacy_backfill'
+           WHEN g.ok_matched IS NOT NULL THEN g.recipient_ein_match
+           WHEN g.ok_backfilled IS NOT NULL THEN coalesce(g.recipient_ein_source, 'legacy_backfill')
        END AS resolved_by
-FROM Grants g
+FROM g
 LEFT JOIN RecordLinks l
   ON l.link_type = 'grant_recipient' AND l.status = 'accepted'
  AND coalesce(l.reviewer_decision, 'confirmed') <> 'rejected'
@@ -281,6 +307,12 @@ def missing_source_key_tables(conn):
     return [t for t in SOURCE_KEY_TABLES if t.lower() in tables and t.lower() not in have]
 
 
+def missing_grant_ein_columns(conn):
+    have = {r[0].lower() for r in conn.execute(
+        "SELECT column_name FROM duckdb_columns() WHERE lower(table_name) = 'grants'").fetchall()}
+    return [c for c in GRANT_EIN_COLUMNS if have and c not in have]
+
+
 def ensure_review_schema(conn):
     """Called on every start, after the base schema exists.
 
@@ -293,6 +325,12 @@ def ensure_review_schema(conn):
     if missing:
         raise RuntimeError(
             f"{', '.join(missing)} have no source_key column. "
+            f"Run once: python migrate_nullable_amounts.py <database>"
+        )
+    missing = missing_grant_ein_columns(conn)
+    if missing:
+        raise RuntimeError(
+            f"Grants has no {', '.join(missing)} column. "
             f"Run once: python migrate_nullable_amounts.py <database>"
         )
     conn.execute(TABLES_DDL)

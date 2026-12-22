@@ -22,9 +22,15 @@ class TableShrankError(RuntimeError):
     pass
 
 
+def _count(db_ops, table: str) -> int:
+    # fetchall, not fetchone: fetchone leaves the read connection inside an open
+    # transaction, and the next step's CHECKPOINT and CREATE INDEX then fail.
+    return db_ops.execute_query(f"SELECT COUNT(*) FROM {table}").fetchall()[0][0]
+
+
 def count_tables(db_ops, tables=CORE_TABLES + RELOADED_TABLES) -> Dict[str, int]:
     present = {r[0].lower() for r in db_ops.execute_query("SELECT table_name FROM duckdb_tables()").fetchall()}
-    return {t: db_ops.execute_query(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+    return {t: _count(db_ops, t)
             for t in tables if t.lower() in present}
 
 
@@ -56,8 +62,7 @@ def record_step(db_ops, run_id: str, step: str, before: Dict[str, int], after: D
 
 def swap_rebuilt_table(db_ops, table: str, rebuilt: str) -> int:
     """Replace `table` with `rebuilt` only if no row and no column was lost."""
-    old_n = db_ops.execute_query(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-    new_n = db_ops.execute_query(f"SELECT COUNT(*) FROM {rebuilt}").fetchone()[0]
+    old_n, new_n = _count(db_ops, table), _count(db_ops, rebuilt)
     cols = lambda t: {r[0].lower() for r in db_ops.execute_query(
         "SELECT column_name FROM duckdb_columns() WHERE lower(table_name) = lower(?)", (t,)).fetchall()}
     missing = cols(table) - cols(rebuilt)

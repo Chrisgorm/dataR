@@ -6,7 +6,10 @@ An amount the filing does not state as a number is stored as NULL, so these
 columns can no longer be NOT NULL. DuckDB refuses ALTER COLUMN on a table that
 has an index, so each table's indexes are dropped and recreated from their own
 SQL. Grants, Officers, Contractors and PoliticalContributions also gain
-source_key, the record's stable key.
+source_key, the record's stable key, and Grants gains the columns that keep the
+recipient EIN as filed and say which step inferred one (GRANT_EIN_COLUMNS).
+Grants loaded before this have recipient_ein_filed NULL: grant_match may already
+have overwritten what was filed, so it cannot be filled in here.
 
     python migrate_nullable_amounts.py path/to/irs990.duckdb
 """
@@ -79,10 +82,13 @@ def migrate(conn):
             conn.execute("ROLLBACK")
             raise
         print(f"{table}.{column}: now nullable ({len(indexes)} indexes rebuilt)")
-    from review_schema import missing_source_key_tables
+    from review_schema import missing_grant_ein_columns, missing_source_key_tables
     for table in missing_source_key_tables(conn):
         conn.execute(f"ALTER TABLE {table} ADD COLUMN source_key VARCHAR")
         print(f"{table}.source_key: added (empty for rows loaded before this change)")
+    for column in missing_grant_ein_columns(conn):
+        conn.execute(f"ALTER TABLE Grants ADD COLUMN {column} VARCHAR")
+        print(f"Grants.{column}: added (empty for rows loaded before this change)")
     # DuckDB 1.5 cannot replay these ALTERs from the WAL (they rebind the uuidv7()
     # defaults with no database attached), so they must reach the database file now.
     conn.execute("CHECKPOINT")

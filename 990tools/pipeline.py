@@ -280,19 +280,29 @@ class PipelineStage(Generic[W]):
             if DEBUG_PIPELINE:
                 print(f"WORKER STARTED for {self.name} T:{threading.current_thread().name}")
             pending = []
+            held = 0  # queue items whose units are in pending or being processed
+
+            def ack():
+                # One task_done per item taken, however the units were batched. Fewer and
+                # shutdown() waits out its 24-hour join timeout.
+                nonlocal held
+                while held:
+                    held -= 1
+                    self.worker_queue.task_done()
 
             exited=False
             while not self.stop_event.is_set() and not exited:
                 unit = None
                 try:
                     unit = self.worker_queue.get(timeout=1.0)
+                    held += 1
                     if unit and DEBUG_PIPELINE:
                         print(f"[{self.name}] GOT → {unit!s} (pending={len(pending)})")
                     if unit.is_sentinel():
                         if pending:
                             self._process_batch(pending)
                             pending = []
-                        self.worker_queue.task_done()
+                        ack()
                         exited = True
                         self.current_workers.dec()
                         self.metrics['nThreads'] = self.current_workers.get()
@@ -307,11 +317,14 @@ class PipelineStage(Generic[W]):
                         batch_chunk = pending[:self.batch_size]
                         self._process_batch(batch_chunk)
                         pending = pending[self.batch_size:]
+                    if not pending:
+                        ack()
 
                 except queue.Empty:
                     if pending:
                         self._process_batch(pending)
                         pending = []
+                        ack()
                         if self.stop_event.is_set(): break
                         continue
                 except Exception as e:
@@ -360,7 +373,6 @@ class PipelineStage(Generic[W]):
             self._forward(batch, self.next_on_failure)
             self.metrics['failure'] += len(batch)
         finally:
-            self.worker_queue.task_done()
             self.workload.dec(len(batch))
 
     def _forward(self, units: List[W], target: Optional["PipelineStage[W]"]):

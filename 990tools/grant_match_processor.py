@@ -283,7 +283,7 @@ class GrantMatchProcessor(BaseProcessor):
             # (your original script logic)
             update_sql = f"""
             UPDATE Grants 
-            SET recipient_ein = '{ein}'
+            SET recipient_ein = '{ein}', recipient_ein_match = 'foreign'
             WHERE { ' OR '.join(conditions) };
             """
             self.db_ops.execute_query(update_sql)
@@ -362,7 +362,7 @@ class GrantMatchProcessor(BaseProcessor):
         """First pass: exact colocator match (best case)."""
         self.db_ops.execute_query("""
         UPDATE Grants g
-        SET recipient_ein = a.ein
+        SET recipient_ein = a.ein, recipient_ein_match = 'authoritative'
         FROM AuthoritativeEin a
         WHERE g.grantee_name = a.name
           AND g.colocator = a.colocator
@@ -374,7 +374,7 @@ class GrantMatchProcessor(BaseProcessor):
         """Second pass: loose_colocator match (weeds)."""
         self.db_ops.execute_query("""
         UPDATE Grants g
-        SET recipient_ein = a.ein
+        SET recipient_ein = a.ein, recipient_ein_match = 'authoritative'
         FROM AuthoritativeEin a
         WHERE g.grantee_name = a.name
           AND g.loose_colocator = a.loose_colocator
@@ -468,7 +468,15 @@ class GrantMatchProcessor(BaseProcessor):
                              AND t.generated_gin IS NOT NULL
                         THEN t.generated_gin
                         ELSE g.recipient_ein
-                    END AS recipient_ein)
+                    END AS recipient_ein,
+                    CASE
+                        WHEN (g.recipient_ein IS NULL OR g.recipient_ein = '8686')
+                             AND (g.colocator IS NULL OR g.colocator LIKE 'BOGUS:%')
+                             AND t.generated_gin IS NOT NULL
+                        THEN 'synthetic'
+                        ELSE g.recipient_ein_match
+                    END AS recipient_ein_match
+                )
                 FROM Grants g
                 LEFT JOIN temp_gins t
                   ON g.grantee_name = t.grantee_name
@@ -507,7 +515,7 @@ class GrantMatchProcessor(BaseProcessor):
             log_info(f"GIN single UPDATE path ({floating:,} floating)...")
             self.db_ops.execute_query("""
                 UPDATE Grants g
-                SET recipient_ein = t.generated_gin
+                SET recipient_ein = t.generated_gin, recipient_ein_match = 'synthetic'
                 FROM temp_gins t
                 WHERE g.grantee_name = t.grantee_name
                   AND (g.colocator IS NULL OR g.colocator LIKE 'BOGUS:%')
@@ -868,9 +876,7 @@ class GrantMatchProcessor(BaseProcessor):
 
             # 1. Geo fallback first
             if loose_colocator:
-                best_ein = self._geo_fallback_match(item)
-                if best_ein:
-                    source = 'geo_fallback'
+                best_ein, source = self._geo_fallback_match(item)
 
             # 2. Authoritative specific loose_colocator
             if not best_ein and loose_colocator:
@@ -880,7 +886,7 @@ class GrantMatchProcessor(BaseProcessor):
                 ).fetchone()
                 if row:
                     best_ein = row[0]
-                    source = 'authoritative-colocator'
+                    source = 'authoritative'
 
             # 3. Hail mary: global name match
             if not best_ein:
@@ -890,15 +896,16 @@ class GrantMatchProcessor(BaseProcessor):
                 ).fetchone()
                 if row:
                     best_ein = row[0]
-                    source = 'authoritative-global'
+                    source = 'authoritative_name_only'
 
             # 4. Final fallback: GIN
             if not best_ein:
                 best_ein = self._generate_gin(name)
-                source = 'gin'
+                source = 'synthetic'
 
             final_ein = best_ein or '8686'
-            updates.append({'grant_id': item['grant_id'], 'recipient_ein': final_ein})
+            updates.append({'grant_id': item['grant_id'], 'recipient_ein': final_ein,
+                            'recipient_ein_match': source})
 
             # Scoped propagation
             if final_ein and loose_colocator:
@@ -906,15 +913,15 @@ class GrantMatchProcessor(BaseProcessor):
                     DatabaseOperationType.GENERIC_UPDATE,
                     data={
                         'table': 'Grants',
-                        'set_clause': 'recipient_ein = ?',
+                        'set_clause': 'recipient_ein = ?, recipient_ein_match = ?',
                         'where_clause': "grantee_name = ? AND loose_colocator = ? AND (recipient_ein IS NULL OR recipient_ein = '8686')",
-                        'params': [final_ein, name, loose_colocator]
+                        'params': [final_ein, source, name, loose_colocator]
                     }
                 )
                 context.addOperationToDatabase(prop_op)
 
                 # Update AuthoritativeEin via proper operation (consumer will handle it)
-                if False and source in ('geo_fallback', 'gin'): # intentionally disable for now  there might be other writes.
+                if False and source in ('geo_fallback', 'synthetic'): # intentionally disable for now  there might be other writes.
                     auth_op = DatabaseOperation(
                         DatabaseOperationType.AUTHORITATIVE_EIN_UPDATE,
                         data={
@@ -998,8 +1005,11 @@ class GrantMatchProcessor(BaseProcessor):
         new_last = rows[-1][0] if rows else None
         return batch, new_last
 
-    def _get_best_ein(self, charities: List[Tuple[str, str, float, str]], grantee_name: str, grantee_sndx: str) -> str:
-        """Get best EIN by jaccard, prefer same sndx, tiebreak wealth"""
+    def _get_best_ein(self, charities: List[Tuple[str, str, float, str]], grantee_name: str, grantee_sndx: str) -> Tuple[str, str]:
+        """Best EIN by jaccard, prefer same sndx, tiebreak wealth, with the rule that chose it.
+
+        'geo_fallback' means no name was close and this is only the largest filer nearby;
+        GrantRecipientEin does not count it as a recipient."""
         matches = []
         for ein, filer_name, wealth, sndx in charities:
             jacc = word_jaccard(grantee_name, filer_name)
@@ -1010,16 +1020,16 @@ class GrantMatchProcessor(BaseProcessor):
         
         if matches:
             matches.sort(key=lambda x: (-x[0], -x[2]))
-            return matches[0][1]
+            return matches[0][1], 'geo_name'
         else:
             best = max(charities, key=lambda x: x[2])
-            return best[0]
+            return best[0], 'geo_fallback'
 
-    def _geo_fallback_match(self, item: Dict[str, Any]) -> Optional[str]:
+    def _geo_fallback_match(self, item: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
         """Fast exact match on loose_colocator (0.5° grid) — uses the index perfectly."""
         loose = item.get('loose_colocator')
         if not loose:
-            return None
+            return None, None
 
         candidates = self.db_ops.execute_query("""
             SELECT c.ein, 
@@ -1030,7 +1040,7 @@ class GrantMatchProcessor(BaseProcessor):
             WHERE c.loose_colocator = ?
         """, [loose]).fetchall()
 
-        return self._get_best_ein(candidates, item['grantee_name'], item['grantee_sndx']) if candidates else None
+        return self._get_best_ein(candidates, item['grantee_name'], item['grantee_sndx']) if candidates else (None, None)
     def _global_fallback_match(self, grantee_name: str) -> Optional[str]:
         """Original global name fallback with LIKE and wealth"""
         words = grantee_name.lower().split()[:2]
