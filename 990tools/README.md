@@ -4,14 +4,31 @@ A comprehensive Python module for processing IRS Form 990, 990EZ, and 990PF fili
 
 ## Quick Start
 
-The easiest way to run the complete pipeline:
-
 ```bash
 cd /path/to/990tools
-./doEverything.sh
+bash install_fuzzy.sh                        # Python 3.13; needs a C compiler
+python3 -m pip install -r requirements.txt
+cp config.env.example config.env             # set IRS990_DATA_DIR and any API keys
+./run_pipeline.sh --list                     # the step order
+./run_pipeline.sh                            # every step, tax years 2017-2025
 ```
 
-This will process all IRS 990 data from 2017-2025 using the new unified processor.
+Useful variations:
+
+```bash
+./run_pipeline.sh --years 2024 2024 --max-files 2000   # small test run
+./run_pipeline.sh --from geolocate_prev --to export    # resume from a step
+./run_pipeline.sh --step xml                           # one step
+./run_pipeline.sh --website                            # also rebuild /browse data
+./run_pipeline.sh --dry-run                            # print the commands only
+```
+
+All data locations come from `paths.py` (Python) and `env.sh` (shell), which
+read `config.env` or `IRS990_*` environment variables and otherwise default to
+`~/irs990_data`. A full run needs several hundred GB free there. Steps whose API
+key is missing are skipped (`geolocate_grok`) or fall back (`photos`,
+`geolocate_api`). `doEverything.sh` still works and now calls
+`run_pipeline.sh --website`.
 
 ## Overview
 
@@ -107,12 +124,7 @@ python 990processor.py 2017 2023 --verbose
 from 990processor import IRS990Processor
 
 processor = IRS990Processor(
-    db_path="irs990.db",
-    zips_dir="/Volumes/Data/irs_zips",
-    out_dir="/Volumes/Data/tsvs",
-    anal_dir="/Volumes/Data/atsvs",
-    final_dir="/Volumes/Data/final",
-    verbose=True
+    verbose=True   # locations default to paths.py
 )
 
 # Process ZIP files
@@ -138,10 +150,15 @@ processor.export_final_tsvs()
 
 The processor uses several directory paths (can be overridden):
 
-- `ZIPS_DIR`: Directory containing IRS ZIP files (default: `/Volumes/Data/irs_zips`)
-- `OUT_DIR`: Output directory for intermediate files (default: `/Volumes/Data/tsvs`)
-- `ANAL_DIR`: Analysis directory (default: `/Volumes/Data/atsvs`)
-- `FINAL_DIR`: Final output directory (default: `/Volumes/Data/final`)
+- `IRS990_DATA_DIR`: base folder (default: `~/irs990_data`)
+- `IRS990_ZIPS_DIR`: IRS ZIP files (default: `$IRS990_DATA_DIR/irs_zips`)
+- `IRS990_OUT_DIR`: intermediate files (default: `$IRS990_DATA_DIR/tsvs`)
+- `IRS990_ANAL_DIR`: analysis files (default: `$IRS990_DATA_DIR/atsvs`)
+- `IRS990_FINAL_DIR`: database and exports (default: `$IRS990_DATA_DIR/final`)
+- `IRS990_DB_PATH`: the database (default: `$IRS990_FINAL_DIR/irs990.duckdb`)
+
+A variable in the environment wins over `config.env`. `IRS990_DATA_DIR=/Volumes/Data`
+gives the layout earlier versions had built in.
 
 Set these as environment variables or pass to constructor.
 
@@ -154,6 +171,14 @@ The processor generates several TSV files in the final directory:
 - `contractors_latest.tsv`: Contractor payment data
 - `political_contributions_latest.tsv`: Political contribution data
 - `officers_latest.tsv`: Every listed officer, paid or not
+
+Every row ends with four citation columns: `object_id` (the IRS e-file object id,
+the `NNN` in `NNN_public.xml`), `xml_name`, `source_zip` and `match_type`.
+`match_type` is `reported` for anything read straight off a filing. For grants it
+says where `recipient_ein_resolved` came from: `reported`, `link:<rule>`, the
+matching rule that inferred it, or `unmatched`, `foreign`, `synthetic` or
+`geo_fallback` (the largest filer nearby, no name match) when there is no EIN. `recipient_ein_filed` is the EIN exactly as filed; `grant_ein` is the
+pipeline's grouping key and can hold a country code or a made-up `70...` id.
 
 Review and linking outputs, from the `link`, `signals` and `export` steps. None
 of these change a filed value; they sit beside the data and point at it.
@@ -168,7 +193,8 @@ of these change a filed value; they sit beside the data and point at it.
   `RecordLinks.reviewer_decision` and survives re-runs
 - `entity_groups.tsv`: people and organizations grouped through accepted links
 - `grant_recipients.tsv`: each grant's EIN as filed, the EIN it resolves to, and
-  how (`filed`, `link:<rule>`, `legacy_backfill`)
+  how: `filed`, `link:<rule>`, the matching rule that inferred it, or
+  `unknown_legacy` for a row loaded before filed EINs were kept apart
 - `signals.tsv` and `entity_scores.tsv`: lookalike and filing flags with their
   evidence, and a combined weight per EIN. These are prompts for a reviewer,
   not findings; `signals.py` lists every flag and its weight
@@ -182,13 +208,37 @@ A FEC file that cannot be downloaded, unzipped or given its column header does
 not stop the run. It is recorded in `FecFiles` as missing, appears in the review
 queue, and is listed in the summary printed at the end of every run
 (`python run_summary.py irs990.duckdb` prints it on its own). To load only the
-missing files later, with the same `--final-dir` as the run:
+missing files later:
 
-    FEC_MISSING_ONLY=1 python irs990processor.py --step fec --final-dir /Volumes/Data/final
+    FEC_MISSING_ONLY=1 ./run_pipeline.sh --step fec
 
 An existing database needs one migration before this version runs:
 
     python migrate_nullable_amounts.py path/to/irs990.duckdb
+
+### Releases
+
+`make_release.py` (or `run_pipeline.sh --release`) packages the exports as a
+versioned folder, `irs990-ty<years>-<yyyymmdd>`, with gzipped TSVs, a
+`manifest.json` and a README. The manifest records, for each input, the date the
+data describes: the newest file timestamp inside each IRS ZIP, the BMF extract
+dates, row counts, sha256 of every file, and the git commit that built it.
+`--publish OWNER/REPO` also creates a GitHub release with `gh`.
+
+One real tax year, from scratch:
+
+```bash
+cp config.env.example config.env   # set IRS990_DATA_DIR on a disk with room
+./run_pipeline.sh --years 2024 2024 --skip fec,medicare,sanctions,dot --release
+```
+
+`--skip` leaves out the FEC, Medicare, sanctions and DOT downloads. Run them
+later with `--step fec` and so on, then `--from address` to use them.
+
+That needs irs.gov (ZIPs and the BMF) and the Census geocoder reachable; the
+Grok step is skipped without `XAI_API_KEY`. CI (`.github/workflows/990tools.yml`)
+runs `ci/sample_run.sh`, which does the same on the 20 files in `test_xmls/`
+with the network steps left out.
 
 ## Key Features
 

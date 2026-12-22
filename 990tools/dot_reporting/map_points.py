@@ -11,6 +11,9 @@ Resolves:
 
 from __future__ import annotations
 
+import os as _os, sys as _sys
+_sys.path.append(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # for paths.py
+import paths  # noqa: E402
 import gzip
 import re
 from functools import lru_cache
@@ -98,7 +101,7 @@ def load_zip_centroids(
     candidates.extend(
         [
             REPO_ROOT / "US_zips.txt.gz",
-            Path("/Volumes/Data/final/US_zips.txt.gz"),
+            Path(paths.final_file("US_zips.txt.gz")),
         ]
     )
     zpath = next((p for p in candidates if p.exists()), None)

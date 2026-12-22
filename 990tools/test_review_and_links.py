@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 
 import duckdb
@@ -9,6 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import entity_links
+import review_schema
 import signals
 import step_counts
 from parse_utils import validate_ein
@@ -56,9 +58,10 @@ def officer(conn, cid, first, last, n, loose=None):
 
 
 def grant(conn, filer, name, recipient_ein=None, amt=1000.0, loose=None, key=None, year=2023):
-    conn.execute("""INSERT INTO Grants (filer_ein, filer_name, grantee_name, recipient_ein, grant_amt, tax_year,
-                    loose_colocator, source_key) VALUES (?, 'F', ?, ?, ?, ?, ?, ?)""",
-                 [filer, name, recipient_ein, amt, year, loose, key])
+    """A grant as parsed: recipient_ein is what the filing said."""
+    conn.execute("""INSERT INTO Grants (filer_ein, filer_name, grantee_name, recipient_ein, recipient_ein_filed,
+                    grant_amt, tax_year, loose_colocator, source_key) VALUES (?, 'F', ?, ?, ?, ?, ?, ?, ?)""",
+                 [filer, name, recipient_ein, recipient_ein or "", amt, year, loose, key])
 
 
 # --- review (3, 5, 9, 13) -------------------------------------------------
@@ -121,6 +124,16 @@ def test_a_step_that_loses_core_rows_stops_the_run(db):
     assert db.execute("SELECT count(*) FROM StepCounts").fetchone()[0] == 2
 
 
+def test_counting_rows_leaves_the_database_free_for_the_next_step(db):
+    charity(db, "131111111", "Org")
+    db.execute("CHECKPOINT")
+    reader = db.cursor()
+    step_counts.count_tables(_Ops(reader))
+    db.execute("BEGIN; UPDATE Charities SET filer_name = 'New'; COMMIT")
+    db.execute("CHECKPOINT")
+    db.execute("CREATE INDEX idx_t ON Charities(filer_name)")
+
+
 def test_swap_refuses_a_rebuild_that_lost_a_column_or_row(db):
     grant(db, "530196605", "A", key="k#grant#0")
     grant(db, "530196605", "B", key="k#grant#1")
@@ -168,6 +181,33 @@ def test_grant_recipient_links(db):
     assert resolved == {"g#grant#0": "link:name_and_location", "g#grant#1": None, "g#grant#2": "filed"}
     # the filed column is untouched
     assert db.execute("SELECT count(*) FROM Grants WHERE recipient_ein IS NULL").fetchone()[0] == 2
+
+
+def test_inferred_eins_are_not_called_filed(db):
+    rows = {  # recipient_ein, as filed, match rule -> resolved EIN, resolved_by
+        "g#grant#0": ("132222222", "131111111", "authoritative", "131111111", "filed"),
+        "g#grant#1": ("132222222", "", "authoritative", "132222222", "authoritative"),
+        "g#grant#2": ("700000001", "", "synthetic", None, None),
+        "g#grant#3": ("132222222", None, None, "132222222", "unknown_legacy"),
+        "g#grant#4": ("132222222", "", "geo_fallback", None, None),
+    }
+    for key, (ein, filed, rule, _, _) in rows.items():
+        grant(db, "530196605", "Some Grantee", key=key)
+        db.execute("UPDATE Grants SET recipient_ein = ?, recipient_ein_filed = ?, recipient_ein_match = ? "
+                   "WHERE source_key = ?", [ein, filed, rule, key])
+    got = {k: (e, by) for k, e, by in db.execute(
+        "SELECT source_key, recipient_ein_resolved, resolved_by FROM GrantRecipientEin").fetchall()}
+    assert got == {k: v[3:] for k, v in rows.items()}
+    # a rerun of the matching steps starts from what was filed
+    review_schema.reset_matched_eins(db)
+    assert db.execute("SELECT recipient_ein FROM Grants ORDER BY source_key").fetchall() == [
+        ("131111111",), (None,), (None,), ("132222222",), (None,)]
+
+
+def test_backfilled_synthetic_ids_are_not_eins(db):
+    grant(db, "530196605", "Some Grantee", key="g#grant#0")
+    db.execute("UPDATE Grants SET recipient_ein_backfilled = '70' || repeat('3', 128), recipient_ein_source = 'name'")
+    assert db.execute("SELECT recipient_ein_resolved, resolved_by FROM GrantRecipientEin").fetchone() == (None, None)
 
 
 def test_people_linked_across_orgs_only_with_more_evidence(db):
@@ -274,7 +314,9 @@ def test_exports(db, tmp_path):
 def test_old_database_is_migrated_and_survives_a_crash(tmp_path):
     import subprocess
     path = str(tmp_path / "old.duckdb")
-    sql = open(os.path.join(HERE, "schema_duckdb.sql")).read().replace("    source_key VARCHAR,\n", "")
+    sql = open(os.path.join(HERE, "schema_duckdb.sql")).read()
+    for column in ("source_key", "recipient_ein_filed", "recipient_ein_match", "recipient_ein_source"):
+        sql = re.sub(rf"^    {column} VARCHAR,.*\n", "", sql, flags=re.M)
     conn = duckdb.connect(path)
     conn.execute(sql.replace("{{US_ZIPS_PATH}}", os.path.join(HERE, "US_zips.txt.gz")))
     with pytest.raises(RuntimeError, match="migrate_nullable_amounts"):
@@ -291,7 +333,7 @@ def test_old_database_is_migrated_and_survives_a_crash(tmp_path):
 
 
 def test_final_exports_write_every_row_with_the_browse_headers(db, tmp_path):
-    from export_processor import TSVExporter
+    from export_processor import CITATION_COLUMNS, FINAL_EXPORTS, TSVExporter
     charity(db, "131111111", "Org", year=2022)
     charity(db, "131111111", "Org", year=2023)
     for i in range(3):
@@ -301,6 +343,9 @@ def test_final_exports_write_every_row_with_the_browse_headers(db, tmp_path):
     import logging
     exporter.logger = logging.getLogger("t")
     exporter.export_final_tsvs()
+    for name in FINAL_EXPORTS:
+        header = (tmp_path / name).read_text().splitlines()[0].split("\t")
+        assert set(CITATION_COLUMNS) <= set(header), name
     grants = (tmp_path / "grants_latest.tsv").read_text().splitlines()
     assert grants[0].split("\t")[:4] == ["filer_ein", "filer_name", "grant_ein", "grant_amt"]
     assert len(grants) == 4  # identical rows are all kept

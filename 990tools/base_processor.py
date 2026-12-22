@@ -499,11 +499,15 @@ class BaseProcessor:
         self.pbar = start_progress_reporting(total=total, desc=desc, unit=unit)
 
         self.total_processed = 0
+        self._producer_errors = 0
+        self._producer_error_lock = threading.Lock()
+        self._consumer_error = None
+        self._feeder_error = None
 
         # Start feeder thread
         feeder_thread = threading.Thread(
-            target=self._feed_thread,
-            args=(self.work_queue, max_files, workers)
+            target=self._run_feeder,
+            args=(max_files, workers)
         )
         feeder_thread.daemon = False
         feeder_thread.start()
@@ -522,7 +526,7 @@ class BaseProcessor:
 
         # Start consumer thread
         consumer_thread = threading.Thread(
-            target=self._consumer_worker,
+            target=self._run_consumer,
             args=(workers,),
             name='Consumer'
         )
@@ -560,7 +564,34 @@ class BaseProcessor:
         log_info(f"Processing complete: {self.total_processed} items processed")
         if hasattr(self, 'queue_status_display'):
             self.queue_status_display.stop()
+        if self._consumer_error is not None:
+            raise RuntimeError(
+                f"Saving to the database failed, so this step is incomplete: {self._consumer_error}"
+            ) from self._consumer_error
+        if self._feeder_error is not None:
+            raise RuntimeError(f"Reading the work list failed: {self._feeder_error}") from self._feeder_error
+        if self._producer_errors:
+            raise RuntimeError(f"{self._producer_errors} work item(s) failed in the producers; see the errors above")
         return self.total_processed
+
+    def _run_feeder(self, max_files: Optional[int], num_producers: int):
+        """Producers wait for a sentinel each, so send them even when the feeder fails."""
+        try:
+            self._feed_thread(self.work_queue, max_files, num_producers)
+        except Exception as e:
+            log_error(f"Feeder failed: {e}", exc_info=True)
+            self._feeder_error = e
+            for i in range(num_producers):
+                self.work_queue.put(WorkUnit.sentinel(i))
+
+    def _run_consumer(self, num_producers: int):
+        """A failed save ends the consumer thread. Keep the error, or process_parallel
+        joins the dead thread and reports success with the unsaved rows missing."""
+        try:
+            self._consumer_worker(num_producers)
+        except Exception as e:
+            log_error(f"Consumer failed: {e}", exc_info=True)
+            self._consumer_error = e
 
     def _producer_worker(self, producer_id: int, num_producers: int):
         """Producer worker thread: Processes work items from work_queue to result_queue."""
@@ -573,27 +604,34 @@ class BaseProcessor:
                 break
             item = self.work_queue.get()
 
-            if item.is_sentinel_for(producer_id):
+            # Stop on any sentinel, not only the one with this id: the feeder sends one per
+            # producer, and producers putting back each other's can trade them for minutes.
+            if item.is_sentinel():
                 self.work_queue.task_done()
-                # Send sentinel to result queue
                 self.result_queue.put(WorkUnit.sentinel(producer_id))
                 log_info(f"Producer {producer_id} processed {processed_count} items, sending sentinel to consumer")
                 break
-            elif item.is_sentinel():
-                # Sentinel for another producer, put back
-                self.work_queue.put(item)
-                # Do not call task_done() for items that are put back
-                time.sleep(0.1)  # Avoid busy waiting
+
+            # Nothing more can be saved; empty the queue so the feeder is not left blocked.
+            if self._consumer_error is not None:
+                self.work_queue.task_done()
                 continue
 
-            if item.type == 'work':
-                pdc = self._process_work_item(item.data)
-                self.result_queue.put(WorkUnit.result(pdc))
-                processed_count += 1
-            elif item.type == 'batch':
-                pdc = self._process_batch(item.data)
-                self.result_queue.put(WorkUnit.result(pdc))
-                processed_count += 1
+            # An exception here must not end the thread before it sends its sentinel, or the
+            # consumer waits for that sentinel forever.
+            try:
+                if item.type == 'work':
+                    pdc = self._process_work_item(item.data)
+                    self.result_queue.put(WorkUnit.result(pdc))
+                    processed_count += 1
+                elif item.type == 'batch':
+                    pdc = self._process_batch(item.data)
+                    self.result_queue.put(WorkUnit.result(pdc))
+                    processed_count += 1
+            except Exception as e:
+                with self._producer_error_lock:
+                    self._producer_errors += 1
+                log_error(f"Producer {producer_id}: {item.type} item failed: {e}", exc_info=True)
 
             self.work_queue.task_done()
 

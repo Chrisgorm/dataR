@@ -204,6 +204,10 @@ def main() -> int:
         SET recipient_ein_backfilled = CASE
             WHEN r.new_ein IS NULL OR r.new_ein = '' THEN NULL
             ELSE r.new_ein
+        END,
+        recipient_ein_source = CASE
+            WHEN r.new_ein IS NULL OR r.new_ein = '' THEN NULL
+            ELSE 'phonebook'
         END
         FROM phonebook_repair r
         WHERE g.grantee_name = r.grantee_name

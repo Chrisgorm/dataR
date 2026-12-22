@@ -102,9 +102,16 @@ CREATE TABLE IF NOT EXISTS Grants (
     -- Precomputed soundex for fuzzy matching
     -- Filer name
     recipient_ein VARCHAR(9),
-    -- Grantee EIN from 990 XML (source of truth; never overwritten by processing)
+    -- Grantee EIN. Starts as filed; grant_match overwrites it (see recipient_ein_match)
+    recipient_ein_filed VARCHAR,
+    -- recipient_ein exactly as filed, '' when the filing gave none. Never updated.
+    recipient_ein_match VARCHAR,
+    -- Which grant_match pass rewrote recipient_ein: foreign, authoritative, authoritative_name_only,
+    -- geo_fallback, synthetic
     recipient_ein_backfilled VARCHAR(9),
     -- Inferred EIN (einless phonebook, BMF pre-backfill, address/name match)
+    recipient_ein_source VARCHAR,
+    -- Which step last set recipient_ein_backfilled: bmf, phonebook, name_address, address, name
     grantee_name_bmf VARCHAR,
     -- Official BMF name when grant has or matches an EIN
     grantee_name_geo VARCHAR,

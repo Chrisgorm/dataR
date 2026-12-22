@@ -7,6 +7,7 @@ of the IRS 990 pipeline. Each processor now handles its own threading and
 producer-consumer patterns internally.
 """
 
+import paths
 from abc import ABC, abstractmethod
 from typing import Optional, List, Dict, Any
 import logging
@@ -85,7 +86,7 @@ class ProcessingCoordinator:
     def _run_zip_processing(self, max_files: Optional[int]) -> int:
         """Run ZIP file processing"""
         from zip_processor import ZipProcessor
-        processor = ZipProcessor(self.db_ops, "/Volumes/Data/irs_zips")
+        processor = ZipProcessor(self.db_ops, paths.ZIPS_DIR)
         return processor.process_zip_files(2020, 2023)  # Example range
 
     def _run_xml_processing(self, max_files: Optional[int], workers: int) -> int:

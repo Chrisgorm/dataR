@@ -34,6 +34,7 @@ from bmf_fuzzy_candidate_matcher import (
 )
 from database_operations import DatabaseOperations
 from logging_utils import log_info, log_warning
+from review_schema import reset_matched_eins
 
 
 def _normalize_ein(ein: str) -> str:
@@ -71,6 +72,8 @@ class EinlessProcessor:
         log_info(f"Einless TSV output dir: {self.output_dir}")
 
         self._ensure_backfill_column()
+        with self.db_ops.acquire_write_conn() as conn:
+            reset_matched_eins(conn)
 
         export_stats = self.export_input_tsvs()
 
@@ -403,7 +406,8 @@ class EinlessProcessor:
             conn.execute(
                 f"""
                 UPDATE Grants g
-                SET recipient_ein_backfilled = r.resolved_ein
+                SET recipient_ein_backfilled = r.resolved_ein,
+                    recipient_ein_source = 'phonebook'
                 FROM einless_resolutions r
                 WHERE g.grantee_name = r.grantee_name
                   AND {unresolved_filter}

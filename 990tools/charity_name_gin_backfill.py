@@ -81,7 +81,7 @@ def main() -> int:
     con.execute(
         """
         UPDATE Grants g
-        SET recipient_ein_backfilled = u.ein
+        SET recipient_ein_backfilled = u.ein, recipient_ein_source = 'gin'
         FROM gin_unique u
         WHERE g.recipient_ein = u.gin
           AND g.recipient_ein LIKE '70%'

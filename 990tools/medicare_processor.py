@@ -15,6 +15,7 @@ Data sources:
 
 from __future__ import annotations
 
+import paths
 import csv
 import json
 import os
@@ -41,7 +42,7 @@ NPPES_CHECKPOINT_EVERY = 10
 SPENDING_NPI_PREFIX_BATCHES = 100
 
 
-LEGACY_DATA_DIR = Path("/Volumes/Data/medicaid")
+LEGACY_DATA_DIR = Path(paths.MEDICAID_DIR)
 DEFAULT_SPENDING_FILENAME = "medicaid-provider-spending.parquet"
 DEFAULT_SPENDING_ZIP_FILENAME = "medicaid-provider-spending.csv.zip"
 LEGACY_SPENDING_CSV = "medicaid-provider-spending.csv"
