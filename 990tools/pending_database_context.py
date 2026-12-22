@@ -34,6 +34,9 @@ import threading
 
 PDC_DEBUG = False
 
+SOURCE_KEYED = ('grant', 'officer', 'contractor', 'political_contribution')
+
+
 class PendingDatabaseContext:
     """
     Context object that collects all database objects during XML parsing.
@@ -73,7 +76,8 @@ class PendingDatabaseContext:
             'geocoding': [],  # For geocoding records
             'zipfile': [],  # For ZIP file records
             'authoritativeein': [],  # For AuthoritativeEin records
-            'xmlfile': []   # For XML file records
+            'xmlfile': [],   # For XML file records
+            'amountreview': []
         }
         self._updates: List[Dict[str, Any]] = []  # For future UPDATE operations
         self.operations: List[DatabaseOperation] = []  # For generic database operations
@@ -88,9 +92,18 @@ class PendingDatabaseContext:
             obj: The database model object to add (Charity, Officer, Grant, etc.)
         """
         obj_type = type(obj).__name__.lower()
+        # The collection key is snake_case; the class name lowercases without the underscore.
+        if obj_type == 'politicalcontribution':
+            obj_type = 'political_contribution'
 
         # Add to the appropriate list (no special handling for charity)
         if obj_type in self.objects:
+            if obj_type in SOURCE_KEYED and getattr(obj, 'source_key', '') is None and len(self.objects['charity']) == 1:
+                xml_name = self.objects['charity'][0].xml_name
+                if xml_name:
+                    # Position within the filing, in parse order: the same filing parsed by the
+                    # same code gives the same key, which is what links are stored against.
+                    obj.source_key = f"{xml_name}#{obj_type}#{len(self.objects[obj_type])}"
             self.objects[obj_type].append(obj)
             # Increment estimated updates (rough estimate for size-based batching)
             self.estimated_updates += 1
@@ -266,7 +279,8 @@ class PendingDatabaseContext:
 
                 # Insert any real objects first (normal for XML parsing, skipped in address dedup)
                 for obj_type in ['zipfile', 'xmlfile', 'charity', 'officer', 'grant',
-                                    'contractor', 'political_contribution', 'address', 'geocoding','irsbmf']:
+                                    'contractor', 'political_contribution', 'address', 'geocoding','irsbmf',
+                                    'amountreview']:
                     objects = self.objects.get(obj_type, [])
                     if objects:   # <-- only call if there are actual objects
                         if PDC_DEBUG: print(f"###DEBUG### PDC_SAVE: Inserting {len(objects)} {obj_type} objects")

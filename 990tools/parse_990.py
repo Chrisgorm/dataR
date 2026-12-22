@@ -4,7 +4,8 @@ import sys
 from lxml import etree  # type: ignore
 from io import BytesIO
 import re
-from parse_utils import MONEY_PATTERN, parse_float_field, parse_string_field
+from parse_utils import parse_string_field, record_amount
+from money import read_element
 from xpaths_990 import XPATHS_990, NAMESPACES
 from base_parser import BaseParser
 from constants import TRAVEL_KEYWORDS, CONFERENCE_KEYWORDS
@@ -12,6 +13,9 @@ from typing import Optional, List, Tuple
 from logging_utils import log_error, log_debug, log_info, log_warning
 from config import global_config
 from models import Charity, Officer, Grant, Contractor, PoliticalContribution, Address
+
+
+PART_IX_GRANT_GROUPS = ('GrantsToDomesticOrgsGrp', 'GrantsToDomesticIndividualsGrp', 'ForeignGrantsGrp')
 
 
 class Parser990(BaseParser):
@@ -81,14 +85,16 @@ class Parser990(BaseParser):
         return org_type
 
     def parse_grants_to_others(self, root, field, namespaces, xml_filename, context, xpath_cache, form_type, xpath_match_stats=None, charity=None):
-        """Parse grants to others for Form 990"""
-        # Use the schedule parsing methods which add directly to context
-        charity = context.getCharity() if hasattr(context, 'getCharity') else None
-        if charity:
-            self.parse_schedule_i(root, xml_filename, context, xpath_cache, charity=charity, xpath_match_stats=xpath_match_stats)
-        # For foreign grants, we need to parse Schedule F as well
-        # But for now, just return 0 since the actual grant objects are added to context
-        return 0
+        """Part IX lines 1-3: grants to domestic organizations, domestic individuals and foreign recipients."""
+        # Grant rows are added once, by parse_related_entities. Calling parse_schedule_i
+        # here as well inserted every Form 990 grant twice.
+        total = None
+        for grp in PART_IX_GRANT_GROUPS:
+            for elem in root.xpath(f".//irs:IRS990/irs:{grp}/irs:TotalAmt", namespaces=NAMESPACES)[:1]:
+                value = record_amount(context, read_element(elem), 'charity', f'grants_to_others/{grp}', charity=charity)
+                if value is not None:
+                    total = (total or 0) + value
+        return total if total is not None else 0
 
     def parse_foreign_expenses(self, root, field, namespaces, xml_filename, context, xpath_cache, form_type, xpath_match_stats=None, charity=None):
         """Parse foreign expenses for Form 990"""
@@ -131,7 +137,7 @@ class Parser990(BaseParser):
     def set_form_specific_fields(self, data):
         """Set Form 990 specific fields"""
         data["foreign_expenses_ptile"] = None
-        data["domestic_misrep_flag"] = data["grift_ratio"] > 10 and data["foreign_expenses_pct"] < 0.1 * 100 if data["total_exp"] > 0 else False
+        data["domestic_misrep_flag"] = data["grift_ratio"] > 10 and data["foreign_expenses_pct"] < 0.1 * 100 if (data["total_exp"] or 0) > 0 else False
         return data
 
 # Create parser instance

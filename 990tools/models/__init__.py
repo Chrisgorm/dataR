@@ -33,6 +33,7 @@ from .sanctioned_entity import (
     SanctionedProgram,
 )
 from .dot_carrier import DotCarrier
+from .amount_review import AmountReview
 
 __all__ = [
     'Address',
@@ -60,4 +61,5 @@ __all__ = [
     'SanctionedIdentifier',
     'SanctionedProgram',
     'DotCarrier',
+    'AmountReview',
 ]

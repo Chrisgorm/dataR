@@ -14,7 +14,7 @@ from xpaths import NAMESPACES, SCHEDULE_L_XPATHS
 from xpaths_990 import XPATHS_990
 from xpaths_990ez import XPATHS_990EZ
 from xpaths_990pf import XPATHS_990PF
-from constants import MONEY_PATTERN, FLOAT_PATTERN
+from money import read_amount, read_element
 from typing import Optional, List, Dict, Any
 from models.contractor import Contractor
 from models.address import Address
@@ -133,16 +133,14 @@ def parse_contractors(root, xml_filename: str, filer_ein: str, filer_name: str, 
                     etree.XPath("TotalAmt"),
                 ]
 
-                amount = 0.0
+                amount_reading = read_amount(None, present=False)
                 for amt_xpath in amount_xpaths:
-                    try:
-                        amt_elem = amt_xpath(elem)
-                        if amt_elem and amt_elem[0].text:
-                            amount = parse_float_field(amt_elem[0].text.strip())
-                            if amount > 0:
-                                break
-                    except:
-                        continue
+                    amt_elem = amt_xpath(elem)
+                    if amt_elem:
+                        amount_reading = read_element(amt_elem[0])
+                        if amount_reading.value is not None:
+                            break
+                amount = amount_reading.value
 
                 # Extract EIN if available
                 ein_xpaths = [
@@ -164,7 +162,7 @@ def parse_contractors(root, xml_filename: str, filer_ein: str, filer_name: str, 
                     except:
                         continue
 
-                if amount > 0:
+                if contractor_name:
                     # Build full address string
                     address_parts = []
                     if address_line1:
@@ -213,21 +211,3 @@ def parse_contractors(root, xml_filename: str, filer_ein: str, filer_name: str, 
     except Exception as e:
         logging.error(f"Error parsing contractors from {xml_filename}: {e}")
     return contractors
-
-def parse_float_field(text):
-    """Parse a float from text, handling commas, dollar signs, and other formatting"""
-    if not text:
-        return 0.0
-
-    # Remove commas and dollar signs first
-    cleaned = str(text).replace(',', '').replace('$', '').strip()
-
-    # Use regex to find the first valid number pattern
-    match = FLOAT_PATTERN.search(cleaned)
-    if match:
-        try:
-            return float(match.group())
-        except ValueError:
-            pass
-
-    return 0.0

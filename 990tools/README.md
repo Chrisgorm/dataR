@@ -74,8 +74,10 @@ The system uses:
 ## Installation
 
 ```bash
-# Install dependencies
-pip install censusgeocode lxml nameparser tqdm psutil
+# Install dependencies. Fuzzy's published C source no longer compiles on
+# Python 3.11+; install_fuzzy.sh rebuilds it first.
+bash install_fuzzy.sh
+pip install -r requirements.txt
 
 # Clone or download the 990tools repository
 cd /path/to/990tools
@@ -151,6 +153,42 @@ The processor generates several TSV files in the final directory:
 - `grants_latest.tsv`: Grant payment data
 - `contractors_latest.tsv`: Contractor payment data
 - `political_contributions_latest.tsv`: Political contribution data
+- `officers_latest.tsv`: Every listed officer, paid or not
+
+Review and linking outputs, from the `link`, `signals` and `export` steps. None
+of these change a filed value; they sit beside the data and point at it.
+
+- `review_queue.tsv`: every row that did not conform, with a reason code, for a
+  second pass: amounts that are not plain numbers, filings that failed or were
+  skipped, invalid EINs (shown as filed), FEC rows with no key, FEC files that
+  could not be had (`FEC_YEAR_MISSING`), links that need a person
+- `record_links.tsv`: grant-to-recipient, same-person and shared-officer links,
+  each with the rule that made it, a score, its evidence and a status
+  (`accepted`, `review`, `stale`). A reviewer's decision goes in
+  `RecordLinks.reviewer_decision` and survives re-runs
+- `entity_groups.tsv`: people and organizations grouped through accepted links
+- `grant_recipients.tsv`: each grant's EIN as filed, the EIN it resolves to, and
+  how (`filed`, `link:<rule>`, `legacy_backfill`)
+- `signals.tsv` and `entity_scores.tsv`: lookalike and filing flags with their
+  evidence, and a combined weight per EIN. These are prompts for a reviewer,
+  not findings; `signals.py` lists every flag and its weight
+
+Records carry `source_key` (`<xml_name>#<type>#<position>`), which stays the
+same when the database is rebuilt, so links keep pointing at the right row.
+Every step's row counts go to `StepCounts`, and a step that leaves fewer rows
+in a core table than it found stops the run.
+
+A FEC file that cannot be downloaded, unzipped or given its column header does
+not stop the run. It is recorded in `FecFiles` as missing, appears in the review
+queue, and is listed in the summary printed at the end of every run
+(`python run_summary.py irs990.duckdb` prints it on its own). To load only the
+missing files later, with the same `--final-dir` as the run:
+
+    FEC_MISSING_ONLY=1 python irs990processor.py --step fec --final-dir /Volumes/Data/final
+
+An existing database needs one migration before this version runs:
+
+    python migrate_nullable_amounts.py path/to/irs990.duckdb
 
 ## Key Features
 

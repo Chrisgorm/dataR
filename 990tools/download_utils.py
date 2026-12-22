@@ -427,3 +427,43 @@ def discover_nppes_zip_url(
             month_idx = 11
             year -= 1
     return None
+
+def is_complete_zip(path: Path) -> bool:
+    """True when the zip's central directory, written last, can be read. A cut-off download fails this."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as zf:
+            zf.infolist()
+        return True
+    except (zipfile.BadZipFile, OSError):
+        return False
+
+
+def download_zip(url: str, dest: Path, *, timeout: int = 1800) -> bool:
+    """Download a zip to dest.part, check it opens, then rename. Returns False on any failure.
+
+    An existing dest is kept only if it is a complete zip, so a download cut off
+    by a previous run is fetched again rather than skipped forever.
+    """
+    dest = Path(dest)
+    if dest.exists():
+        if is_complete_zip(dest):
+            log_info(f"Skipping {dest.name} - already downloaded")
+            return True
+        log_warning(f"{dest.name} is not a complete zip - downloading again")
+    part = dest.with_name(dest.name + ".part")
+    part.unlink(missing_ok=True)
+    cmd = ["curl", "-L", "--fail", "--retry", "3", "--retry-delay", "5",
+           "--connect-timeout", "30", "--max-time", str(timeout), "-o", str(part), url]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        log_warning(f"Download failed for {url}: curl exit {result.returncode} {result.stderr.strip()}")
+        part.unlink(missing_ok=True)
+        return False
+    if not is_complete_zip(part):
+        log_warning(f"Downloaded {dest.name} is not a readable zip - discarded")
+        part.unlink(missing_ok=True)
+        return False
+    part.replace(dest)
+    log_info(f"Downloaded {dest.name} ({dest.stat().st_size:,} bytes)")
+    return True

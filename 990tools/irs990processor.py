@@ -66,6 +66,8 @@ from fec_processor import FECProcessor
 from medicare_processor import MedicareProcessor
 from sanctions_processor import SanctionsProcessor
 from dot_processor import DotProcessor
+from step_counts import count_tables, record_step
+from run_summary import print_run_summary
 from logging_utils import log_info, log_error, log_debug, log_warning, update_logging_config
 from config import global_config
 from queue_status_display import QueueStatusDisplay
@@ -112,7 +114,7 @@ PIPELINE_STEPS = [
     "geolocate_prev", "geolocate_census", "geolocate_api", "geolocate_new", "geolocate_grok",
     "geolocate_archive",
     "grant_match", "backfill", "photos", "ratios",
-    "percentiles", "export",
+    "percentiles", "link", "signals", "export",
 ]
 STEP_ALIASES = {
     "geolocate": "geolocate_new",
@@ -209,6 +211,7 @@ class IRS990Processor(BaseProcessor):
             self.db_ops,
             data_dir=cms_data_dir / "fec",
             cycles=fec_cycles,
+            missing_only=os.environ.get("FEC_MISSING_ONLY", "").strip().lower() in ("1", "true", "yes"),
         )
         self.medicare_processor = MedicareProcessor(self.db_ops, data_dir=cms_data_dir / "medicare")
         self.sanctions_processor = SanctionsProcessor(
@@ -463,7 +466,9 @@ class IRS990Processor(BaseProcessor):
             log_info("Shutdown requested before starting IRS ZIP fetch")
             return False
         log_info(f"Fetching IRS 990 ZIP files from {start_year} to {end_year}")
-        return self.irs_fetch_processor.fetch_irs_zips(start_year, end_year)
+        if not self.irs_fetch_processor.fetch_irs_zips(start_year, end_year):
+            raise RuntimeError("IRS ZIP fetch failed; see the log above. Run the step again to retry.")
+        return True
 
     def process_zip_files(self, start_year: int, end_year: int):
         """Process ZIP files and register XML files (step 3)"""
@@ -919,7 +924,25 @@ class IRS990Processor(BaseProcessor):
             log_info("Shutdown requested before starting export")
             return
         log_info("Exporting final TSV files")
+        from entity_links import export_review_outputs
+        with self.db_ops.acquire_write_conn() as conn:
+            written = export_review_outputs(conn, self.final_dir)
+        log_info(f"Exported links, groups, signals, scores and review queue: {written}")
         self.tsv_exporter.export_final_tsvs()
+
+    def run_linking(self):
+        """Record links with rule and evidence, and the groups they form (step 'link')."""
+        from entity_links import run_linking
+        with self.db_ops.acquire_write_conn() as conn:
+            summary = run_linking(conn)
+        log_info(f"Linking complete: {summary}")
+
+    def run_signals(self):
+        """Lookalike and filing flags for review, scored in EntityScores (step 'signals')."""
+        from signals import run_signals
+        with self.db_ops.acquire_write_conn() as conn:
+            summary = run_signals(conn)
+        log_info(f"Signals complete: {summary}")
 
     def extract_xml_files(self, eins: List[str], dest_dir: str):
         """Extract XML files for specified EINs (utility function)"""
@@ -990,6 +1013,8 @@ def main():
         "backfill": lambda: processor.backfill_charities_processor.backfill_charities(),
         "ratios": lambda: processor.calculate_ratios(),
         "percentiles": lambda: processor.calculate_percentiles(),
+        "link": lambda: processor.run_linking(),
+        "signals": lambda: processor.run_signals(),
         "export": lambda: processor.export_final_tsvs()
     }
 
@@ -1058,6 +1083,7 @@ def main():
         # Execute steps from start_step to stop_step
         start_idx = steps.index(args.start_step)
         stop_idx = steps.index(args.stop_step)
+        run_id = datetime.now().strftime("%Y%m%dT%H%M%S")
 
         for i in range(start_idx, stop_idx + 1):
             if processor.exit_processing:
@@ -1066,8 +1092,11 @@ def main():
             step = steps[i]
             log_info(f"Starting step: {step}")
             action = step_actions[step]
+            rows_before = count_tables(processor.db_ops)
             if action:
                 action()
+            rows_after = count_tables(processor.db_ops)
+            record_step(processor.db_ops, run_id, step, rows_before, rows_after, log_warning=log_warning)
             log_info(f"Completed step: {step}")
  
             # Optimize after each major step — skip for chunked overnight loops
@@ -1096,9 +1125,10 @@ def main():
                     if not processor.quiet:
                         log_warning(f"Continuing processing despite stats report failure for step {step}")
 
+        print_run_summary(processor.db_ops)
+
     except Exception as e:
-        if not processor.quiet:
-            log_error(f"Processing failed: {e}", exc_info=True)
+        log_error(f"Processing failed: {e}", exc_info=True)
         sys.exit(1)
 
 if __name__ == "__main__":

@@ -16,18 +16,26 @@ from .address import Address
 class PoliticalContribution(BaseModel):
     """Represents a political contribution made by a charity"""
 
-    political_id: Optional[int] = field(default=None, init=False)
+    political_id: Optional[str] = field(default=None, init=False)
+    charity_id: Optional[str] = None
     filer_ein: str = ""
     recipient: str = ""
-    amount: float = 0.0
+    amount: Optional[float] = 0.0
     recipient_ein: Optional[str] = None
     tax_year: int = 0
     colocator: Optional[str] = None
     created_at: Optional[str] = None
+    source_key: Optional[str] = None  # <xml_name>#<type>#<position>, set by PendingDatabaseContext
+
+    @property
+    def id(self) -> str:
+        if self.political_id is None:
+            self.political_id = self.generate_id()
+        return self.political_id
 
     def is_large_contribution(self) -> bool:
         """Check if contribution exceeds $10,000"""
-        return self.amount > 10000.0
+        return (self.amount or 0) > 10000.0
 
     def build_address(self, address_line1: Optional[str] = None, address_line2: Optional[str] = None,
                      city: Optional[str] = None, state: Optional[str] = None, zip_code: Optional[str] = None,
