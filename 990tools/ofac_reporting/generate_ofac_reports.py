@@ -33,6 +33,9 @@ from urllib.parse import quote_plus
 
 import duckdb
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))  # 990tools, for db_open
+from db_open import open_db as _open_db  # noqa: E402
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
 DOT_REPORTING = REPO_ROOT / "dot_reporting"
@@ -369,7 +372,7 @@ def effective_colocator_expr(alias_a: str = "a", alias_g: str = "g") -> str:
 
 
 def open_db(path: str) -> duckdb.DuckDBPyConnection:
-    return duckdb.connect(path, read_only=True)
+    return _open_db(path)
 
 
 # ---------------------------------------------------------------------------

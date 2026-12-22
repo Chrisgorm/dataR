@@ -62,6 +62,7 @@ from models.base import BaseModel
 from constants import VALID_STATES, CURRENT_PROCESSING_VERSION, WAL_COMPACTION_TIMEOUT,ENABLE_AUTO_CHECKPOINTS
 from logging_utils import log_error, log_debug, log_info, log_warning
 from loggingDuckDB import LoggingDuckDBConnection
+from db_open import base_settings, open_db
 from constants import ENABLE_CHARITY_DEDUP_CHECK
 
 
@@ -115,13 +116,11 @@ class DuckDBPool:
         self.wal_timer = threading.Timer(WAL_COMPACTION_TIMEOUT, wal_compaction_timer)
         self.wal_timer.start()
         
-        # Build shared config dictionary that EVERY connection will use.
-        # DUCKDB_MEMORY_LIMIT lets overnight co-runs (grant_match + snapshot backfill)
-        # share a 16GB host without both claiming 8–12GB.
-        _mem = os.environ.get("DUCKDB_MEMORY_LIMIT", "6GB")
+        # Every connection in this process must use the same config, or DuckDB refuses
+        # the second one. DUCKDB_MEMORY_LIMIT lets overnight co-runs (grant_match +
+        # snapshot backfill) share a 16GB host without both claiming 8–12GB.
         self.shared_config = {
-            "memory_limit": _mem,
-            "threads": str(global_config.db_threads),
+            **base_settings(global_config.db_threads),
             #"access_mode": "READ_ONLY",
             #"enable_progress_bar": "false",
             "enable_object_cache": "true",
@@ -130,7 +129,7 @@ class DuckDBPool:
             "wal_autocheckpoint": "1TB",
             # Add any other safe global-ish settings here
         }
-        self.write_conn = LoggingDuckDBConnection(db_path, config=self.shared_config) if self.log_wrapper_write else duckdb.connect(db_path, config=self.shared_config)
+        self.write_conn = LoggingDuckDBConnection(db_path, config=self.shared_config) if self.log_wrapper_write else open_db(db_path, write=True, settings=self.shared_config)
         self.config_connection(self.write_conn,read_only=False)
         self._lock = threading.Lock()
         self.write_lock = threading.RLock()  # One writer, ehich can be reentrantly grabbed. 

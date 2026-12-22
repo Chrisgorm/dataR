@@ -29,6 +29,8 @@ from typing import Optional, Tuple
 import duckdb
 import pandas as pd
 
+from db_open import open_db
+
 # Lightweight geo logic (consistent with generate_name_rules.py)
 SEPARATORS = {"OF", "IN", "FOR", "THE", "AT", "BY", "WITH", "AND", "TO", "-", ":"}
 GEO_WORDS = {"ALABAMA", "AL", "CALIFORNIA", "CA", "NEW YORK", "NY", "LOS ANGELES", "CHICAGO", "COUNTY", "PARISH", "DISTRICT", "METRO", "VALLEY", "UNITED KINGDOM", "UK", "CANADA"}
@@ -508,7 +510,7 @@ def main():
     else:
         if not args.duckdb:
             parser.error("--duckdb is required unless --use-clean-tsv is provided")
-        con = duckdb.connect(args.duckdb)
+        con = open_db(args.duckdb)
         df, with_colocator = prepare_data(con, args.grants_table, args.sample)
 
     # === Early input filtering using --exclude-approved + auto simples (strongest protection) ===

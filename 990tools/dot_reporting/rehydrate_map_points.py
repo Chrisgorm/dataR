@@ -18,6 +18,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))  # 990tools, for db_open
+from db_open import open_db  # noqa: E402
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
@@ -299,9 +302,8 @@ def main() -> int:
     if not args.no_db and args.db and str(args.db).strip():
         db_path = args.db.expanduser()
         if db_path.is_file():
-            import duckdb
 
-            con = duckdb.connect(str(db_path), read_only=True)
+            con = open_db(db_path)
             print(f"Enriching from {db_path}")
         else:
             print(f"WARN: db not found ({db_path}); skipping enrichment", file=sys.stderr)

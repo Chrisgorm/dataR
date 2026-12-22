@@ -23,7 +23,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import duckdb
+from db_open import open_db
 
 
 def _wal_path(db_path: str) -> Path:
@@ -55,7 +55,7 @@ def repair(db_path: str, *, recreate: bool = False, skip_move_wal: bool = False)
 
     print(f"Opening {db_path}...", flush=True)
     t0 = time.time()
-    con = duckdb.connect(db_path)
+    con = open_db(db_path, write=True)
     print(f"Connected in {time.time() - t0:.1f}s", flush=True)
 
     for idx in ("idx_geocoding_status", "idx_geocoding_canonical"):
@@ -111,7 +111,7 @@ def replay_wal(db_path: str, *, checkpoint: bool = True) -> None:
 
     print(f"Opening {db_path} to replay WAL ({wal.stat().st_size / (1024**3):.1f} GB)...", flush=True)
     t0 = time.time()
-    con = duckdb.connect(db_path)
+    con = open_db(db_path, write=True)
     print(f"Connected + WAL replayed in {time.time() - t0:.1f}s", flush=True)
 
     print("Verifying Geocoding status counts...", flush=True)

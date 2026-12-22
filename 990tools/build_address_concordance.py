@@ -189,10 +189,10 @@ def load_rows_from_export(path: str) -> List[SourceRow]:
 
 
 def load_rows_from_db(final_dir: str) -> List[SourceRow]:
-    import duckdb
+    from db_open import open_db
 
     db_path = os.path.join(final_dir, "irs990.duckdb")
-    con = duckdb.connect(db_path, read_only=True)
+    con = open_db(db_path)
     result = con.execute(
         """
         SELECT

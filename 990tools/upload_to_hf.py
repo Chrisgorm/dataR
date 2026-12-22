@@ -20,6 +20,8 @@ from pathlib import Path
 import duckdb
 from huggingface_hub import HfApi, create_repo, upload_folder, upload_large_folder
 
+from db_open import open_db
+
 DEFAULT_DB = "/Volumes/Data/final/irs990.duckdb"
 DEFAULT_REPO = "piercewetter3/irs-990-parsed"
 DEFAULT_OUT = "/Volumes/Data/final/parquet_export_990"
@@ -397,7 +399,7 @@ def main() -> int:
     print(f"OUT {out_dir}")
     print(f"HF  {args.repo}")
 
-    con = duckdb.connect(args.db, read_only=True)
+    con = open_db(args.db)
     existing = list_tables(con)
     chosen, skipped = resolve_tables(
         existing, csv_set(args.include), csv_set(args.exclude), only

@@ -12,7 +12,8 @@ source_key, the record's stable key.
 """
 
 import sys
-import duckdb
+
+from db_open import open_db
 
 NULLABLE_AMOUNTS = [
     ("Grants", "grant_amt"),
@@ -90,4 +91,4 @@ def migrate(conn):
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    migrate(duckdb.connect(sys.argv[1]))
+    migrate(open_db(sys.argv[1], write=True))

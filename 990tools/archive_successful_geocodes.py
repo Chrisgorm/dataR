@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 
-import duckdb
 import os
+
+from db_open import open_db
 
 def main():
     # Connect to the DuckDB database
@@ -10,7 +11,7 @@ def main():
         print(f"Database file {db_path} not found.")
         return
 
-    conn = duckdb.connect(db_path, read_only=True)
+    conn = open_db(db_path)
 
     # Query for successful geocodes
     query = """

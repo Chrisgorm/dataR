@@ -36,6 +36,9 @@ from typing import Any
 import duckdb
 from mako.template import Template
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))  # 990tools, for db_open
+from db_open import open_db  # noqa: E402
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
@@ -1524,7 +1527,7 @@ def write_focus_report(
         raise ValueError(f"Unknown slice-by {slice_by!r}")
 
     domain = FOCUS_DOMAINS[focus]
-    conn = duckdb.connect(db_path, read_only=True)
+    conn = open_db(db_path)
     try:
         if focus == "medicare":
             ok = ensure_medicare_rollup(conn)

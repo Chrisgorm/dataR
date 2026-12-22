@@ -21,6 +21,8 @@ from datetime import datetime
 
 import duckdb
 
+from db_open import open_db
+
 DEFAULT_DB = os.environ.get("IRS990_DB_PATH", "/Volumes/Data/final/irs990.duckdb")
 DEFAULT_SIDE = os.environ.get(
     "MEDICARE_ROLLUP_DB",
@@ -104,7 +106,7 @@ def main() -> int:
     if args.in_place or os.path.abspath(args.side_db) == os.path.abspath(args.db_path):
         print(f"Opening {args.db_path} (write, in-place)…", flush=True)
         try:
-            con = duckdb.connect(args.db_path, config=cfg)
+            con = open_db(args.db_path, write=True, settings=cfg)
         except Exception as e:
             print(f"In-place open failed: {e}", file=sys.stderr)
             print("Retry with side DB (omit --in-place).", file=sys.stderr)
@@ -176,7 +178,7 @@ GROUP BY h.npi
     os.makedirs(os.path.dirname(side) or ".", exist_ok=True)
     print(f"Opening side DB {side} (write)…", flush=True)
     print(f"  ATTACH source {args.db_path} READ_ONLY as src", flush=True)
-    con = duckdb.connect(side, config=cfg)
+    con = open_db(side, write=True, settings=cfg)
     try:
         # Detach if re-run
         try:
