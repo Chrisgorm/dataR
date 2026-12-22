@@ -160,8 +160,8 @@ of these change a filed value; they sit beside the data and point at it.
 
 - `review_queue.tsv`: every row that did not conform, with a reason code, for a
   second pass: amounts that are not plain numbers, filings that failed or were
-  skipped, invalid EINs (shown as filed), FEC rows with no key, links that need
-  a person
+  skipped, invalid EINs (shown as filed), FEC rows with no key, FEC files that
+  could not be had (`FEC_YEAR_MISSING`), links that need a person
 - `record_links.tsv`: grant-to-recipient, same-person and shared-officer links,
   each with the rule that made it, a score, its evidence and a status
   (`accepted`, `review`, `stale`). A reviewer's decision goes in
@@ -177,6 +177,14 @@ Records carry `source_key` (`<xml_name>#<type>#<position>`), which stays the
 same when the database is rebuilt, so links keep pointing at the right row.
 Every step's row counts go to `StepCounts`, and a step that leaves fewer rows
 in a core table than it found stops the run.
+
+A FEC file that cannot be downloaded, unzipped or given its column header does
+not stop the run. It is recorded in `FecFiles` as missing, appears in the review
+queue, and is listed in the summary printed at the end of every run
+(`python run_summary.py irs990.duckdb` prints it on its own). To load only the
+missing files later, with the same `--final-dir` as the run:
+
+    FEC_MISSING_ONLY=1 python irs990processor.py --step fec --final-dir /Volumes/Data/final
 
 An existing database needs one migration before this version runs:
 

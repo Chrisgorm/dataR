@@ -357,3 +357,81 @@ def test_ratios_use_total_expenses_and_percentiles_rank_within_group(db):
 class _CommitOps(_Ops):
     def commit(self):
         pass
+
+
+def test_a_missing_fec_file_is_listed_and_can_be_retried_alone(db, tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    import fec_processor
+    from fec_processor import FECProcessor
+    from run_summary import summary_lines
+
+    class Ops:
+        @contextmanager
+        def acquire_write_conn(self):
+            yield db
+
+        def bulk_insert(self, objs, conn=None, commit_batches=True):
+            for o in objs:
+                conn.execute("INSERT INTO fec_committees (id, fec_cmte_id, name, report_year) VALUES (?, ?, ?, ?)",
+                             [o.id, o.fec_cmte_id, o.name, o.report_year])
+
+    def offline(url, path):
+        raise RuntimeError("HTTP 503")
+
+    monkeypatch.setattr(fec_processor, "ensure_download", offline)
+    proc = FECProcessor(Ops(), tmp_path, cycles=[2024])
+    proc._prepare_fec_conn = lambda conn: None
+    stats = proc.run()
+    assert stats["missing_files"] == 5 and stats["rows_promoted"] == 0
+    queue = db.execute("SELECT record_key, detail FROM ReviewQueue WHERE reason_code = 'FEC_YEAR_MISSING' "
+                       "ORDER BY 1").fetchall()
+    assert [k for k, _ in queue] == ["2024:cm", "2024:indiv", "2024:oppexp", "2024:oth", "2024:pas2"]
+    assert queue[0][1].startswith("DOWNLOAD_FAILED: https://www.fec.gov/files/bulk-downloads/2024/cm24.zip")
+    lines = summary_lines(db)
+    assert lines[0] == "FEC files missing: 5 (review queue reason FEC_YEAR_MISSING)"
+    assert any("FEC_MISSING_ONLY=1" in line for line in lines)
+
+    # The retry touches only what is missing, and a file that loads leaves the queue.
+    (tmp_path / "cm.txt").write_text("C001|FIRST PAC|A\n")
+    tried = []
+
+    def ensure(cfg, stats):
+        tried.append(cfg.zip_name)
+        if cfg.header_base != "cm":
+            raise fec_processor.FecFileMissing("DOWNLOAD_FAILED", "still down")
+        return tmp_path / "cm.txt"
+
+    retry = FECProcessor(Ops(), tmp_path, cycles=[2022, 2024], missing_only=True)
+    retry._prepare_fec_conn = lambda conn: None
+    retry._ensure_file = ensure
+    retry._fec_header = lambda base: "CMTE_ID|CMTE_NM|TRES_NM"
+    retry._fix_dangling_lines = lambda txt, n, header: _with_header(txt, header)
+    assert retry.run()["rows_promoted"] == 1
+    assert sorted(tried) == ["cm24.zip", "indiv24.zip", "oppexp24.zip", "oth24.zip", "pas224.zip"]
+    assert db.execute("SELECT status, rows_loaded FROM FecFiles WHERE file_type = 'cm'").fetchone() == ("loaded", 1)
+    assert db.execute("SELECT count(*) FROM ReviewQueue WHERE reason_code = 'FEC_YEAR_MISSING'").fetchone()[0] == 4
+
+
+def _with_header(txt, header):
+    fixed = txt.with_suffix(".fixed.txt")
+    fixed.write_text(header + "\n" + txt.read_text())
+    return fixed
+
+
+def test_a_fec_file_without_a_header_is_missing_not_misread(db, tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from fec_processor import FECProcessor
+
+    class Ops:
+        @contextmanager
+        def acquire_write_conn(self):
+            yield db
+
+    (tmp_path / "cm.txt").write_text("C001|FIRST PAC|A\n")
+    proc = FECProcessor(Ops(), tmp_path, cycles=[2024])
+    proc._file_configs = lambda: proc.__class__._file_configs(proc)[:1]
+    proc._ensure_file = lambda cfg, stats: tmp_path / "cm.txt"
+    proc._fec_header = lambda base: ""
+    assert proc.run()["missing_files"] == 1
+    assert db.execute("SELECT reason FROM FecFiles").fetchone()[0] == "HEADER_UNAVAILABLE"
+    assert db.execute("SELECT count(*) FROM fec_committees").fetchone()[0] == 0

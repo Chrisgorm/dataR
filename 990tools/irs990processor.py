@@ -67,6 +67,7 @@ from medicare_processor import MedicareProcessor
 from sanctions_processor import SanctionsProcessor
 from dot_processor import DotProcessor
 from step_counts import count_tables, record_step
+from run_summary import print_run_summary
 from logging_utils import log_info, log_error, log_debug, log_warning, update_logging_config
 from config import global_config
 from queue_status_display import QueueStatusDisplay
@@ -210,6 +211,7 @@ class IRS990Processor(BaseProcessor):
             self.db_ops,
             data_dir=cms_data_dir / "fec",
             cycles=fec_cycles,
+            missing_only=os.environ.get("FEC_MISSING_ONLY", "").strip().lower() in ("1", "true", "yes"),
         )
         self.medicare_processor = MedicareProcessor(self.db_ops, data_dir=cms_data_dir / "medicare")
         self.sanctions_processor = SanctionsProcessor(
@@ -1122,6 +1124,8 @@ def main():
                     # Don't exit on stats failure - continue processing
                     if not processor.quiet:
                         log_warning(f"Continuing processing despite stats report failure for step {step}")
+
+        print_run_summary(processor.db_ops)
 
     except Exception as e:
         log_error(f"Processing failed: {e}", exc_info=True)

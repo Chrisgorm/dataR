@@ -9,6 +9,7 @@ IF NOT EXISTS, and views and macros are replaced.
     ReviewQueue      view: every review row from every source in one shape
     EinChecks        view: every EIN that fails validate_ein, value as filed
     StepCounts       row counts before and after each pipeline step
+    FecFiles         each FEC file the fec step tried: loaded, or missing and why
     RecordLinks      record-to-record links with rule, score and evidence
     EntityGroups     connected groups built from accepted links
     Signals          lookalike and filing flags with their evidence
@@ -51,6 +52,18 @@ CREATE TABLE IF NOT EXISTS ReviewItems (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_review_items_reason ON ReviewItems(reason_code);
+
+CREATE TABLE IF NOT EXISTS FecFiles (
+    cycle INTEGER NOT NULL,
+    file_type VARCHAR NOT NULL,
+    zip_name VARCHAR,
+    status VARCHAR NOT NULL,
+    reason VARCHAR,
+    detail VARCHAR,
+    rows_loaded BIGINT,
+    run_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (cycle, file_type)
+);
 
 CREATE TABLE IF NOT EXISTS StepCounts (
     run_id VARCHAR NOT NULL,
@@ -233,6 +246,11 @@ UNION ALL
 SELECT 'link', 'link', a_kind, a_key, NULL, NULL, link_type, b_key, 'LINK_' || upper(rule), evidence
 FROM RecordLinks
 WHERE status = 'review' AND reviewer_decision IS NULL
+UNION ALL
+SELECT 'fec', 'fec', 'fec_file', CAST(cycle AS VARCHAR) || ':' || file_type, zip_name, NULL, NULL, NULL,
+       'FEC_YEAR_MISSING', reason || CASE WHEN detail IS NULL OR detail = '' THEN '' ELSE ': ' || detail END
+FROM FecFiles
+WHERE status = 'missing'
 UNION ALL
 SELECT 'other', source_step, record_type, record_key, xml_name, ein, field_name, raw_value, reason_code, detail
 FROM ReviewItems;

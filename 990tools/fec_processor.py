@@ -7,6 +7,11 @@ Pipeline per cycle/file:
   2. extract main .txt
   3. fix broken pipe-delimited lines (concatenate until column count matches)
   4. Stream fixed pipe-delimited CSV → fec_* tables + Addresses (owner_id polymorphic link)
+
+A file that cannot be had (download failed, no data file in the zip, no column
+header) does not stop the run. It is written to FecFiles as missing, shows in
+the review queue as FEC_YEAR_MISSING and in the end-of-run summary, and
+FEC_MISSING_ONLY=1 with --step fec loads just those files later.
 """
 
 from __future__ import annotations
@@ -16,7 +21,7 @@ import json
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from review_schema import review_row, add_review_items
 from database_operations import DatabaseOperations
@@ -59,6 +64,33 @@ class FecFileConfig:
     raw_table: str
 
 
+class FecFileMissing(Exception):
+    def __init__(self, reason: str, detail: str = ""):
+        super().__init__(f"{reason}: {detail}" if detail else reason)
+        self.reason = reason
+        self.detail = detail
+
+
+def record_fec_file(conn, cfg: "FecFileConfig", status: str, reason: Optional[str] = None,
+                    detail: Optional[str] = None, rows_loaded: Optional[int] = None) -> None:
+    conn.execute(
+        """INSERT INTO FecFiles (cycle, file_type, zip_name, status, reason, detail, rows_loaded, run_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT (cycle, file_type) DO UPDATE SET
+               zip_name = excluded.zip_name, status = excluded.status, reason = excluded.reason,
+               detail = excluded.detail, rows_loaded = excluded.rows_loaded, run_at = excluded.run_at""",
+        (cfg.cycle, cfg.header_base, cfg.zip_name, status, reason, detail, rows_loaded),
+    )
+
+
+def missing_fec_files(conn) -> List[Tuple[int, str, str, str, str]]:
+    """(cycle, file_type, zip_name, reason, detail) for every file still missing."""
+    return conn.execute(
+        "SELECT cycle, file_type, zip_name, reason, coalesce(detail, '') FROM FecFiles "
+        "WHERE status = 'missing' ORDER BY cycle, file_type"
+    ).fetchall()
+
+
 class FECProcessor:
     """Download, preprocess, and ingest FEC bulk files into irs990.duckdb."""
 
@@ -67,29 +99,53 @@ class FECProcessor:
         db_ops: DatabaseOperations,
         data_dir: str | Path,
         cycles: Optional[List[int]] = None,
+        missing_only: bool = False,
     ):
         self.db_ops = db_ops
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.cycles = cycles or list(range(2000, 2028, 2))
+        self.missing_only = missing_only
         self._header_cache: Dict[str, str] = {}
 
     def run(self) -> Dict[str, int]:
         log_info("=== Starting FEC step (download → preprocess → ingest) ===")
-        stats: Dict[str, int] = {"downloads": 0, "ingested_cycles": 0, "rows_promoted": 0}
+        stats: Dict[str, int] = {"downloads": 0, "ingested_cycles": 0, "rows_promoted": 0, "missing_files": 0}
 
-        for cfg in self._file_configs():
-            txt_path = self._ensure_file(cfg, stats)
-            if txt_path is None:
+        configs = self._file_configs()
+        if self.missing_only:
+            wanted = self._missing_keys()
+            configs = [c for c in configs if (c.cycle, c.header_base) in wanted]
+            log_info(f"FEC_MISSING_ONLY: {len(configs)} file(s) to retry")
+
+        for cfg in configs:
+            try:
+                txt_path = self._ensure_file(cfg, stats)
+                header = self._fec_header(cfg.header_base)
+                if not header:
+                    raise FecFileMissing("HEADER_UNAVAILABLE", FEC_HEADER_URL.format(header_base=cfg.header_base))
+            except FecFileMissing as exc:
+                log_warning(f"FEC {cfg.zip_name} (cycle {cfg.cycle}) missing: {exc}")
+                with self.db_ops.acquire_write_conn() as conn:
+                    record_fec_file(conn, cfg, "missing", exc.reason, exc.detail)
+                stats["missing_files"] += 1
                 continue
-            header = self._fec_header(cfg.header_base)
             fixed = self._fix_dangling_lines(txt_path, cfg.expected_fields, header)
             promoted = self._promote_cycle(cfg, fixed)
+            with self.db_ops.acquire_write_conn() as conn:
+                record_fec_file(conn, cfg, "loaded", rows_loaded=promoted)
             stats["rows_promoted"] += promoted
             stats["ingested_cycles"] += 1
 
         log_info(f"=== FEC complete: {stats} ===")
+        if stats["missing_files"]:
+            print(f"FEC: {stats['missing_files']} file(s) missing this run; they are listed in the "
+                  "review queue and the run summary", flush=True)
         return stats
+
+    def _missing_keys(self) -> Set[Tuple[int, str]]:
+        with self.db_ops.acquire_write_conn() as conn:
+            return {(cycle, file_type) for cycle, file_type, *_ in missing_fec_files(conn)}
 
     def _file_configs(self) -> List[FecFileConfig]:
         configs: List[FecFileConfig] = []
@@ -111,7 +167,7 @@ class FECProcessor:
                 )
         return configs
 
-    def _ensure_file(self, cfg: FecFileConfig, stats: Dict[str, int]) -> Optional[Path]:
+    def _ensure_file(self, cfg: FecFileConfig, stats: Dict[str, int]) -> Path:
         zip_url = f"{FEC_BASE_URL}{cfg.cycle}/{cfg.zip_name}"
         zip_path = self.data_dir / cfg.zip_name
 
@@ -119,24 +175,28 @@ class FECProcessor:
             if ensure_download(zip_url, zip_path):
                 stats["downloads"] += 1
         except RuntimeError as exc:
-            log_warning(f"FEC download skipped ({cfg.zip_name}): {exc}")
             if not zip_path.exists():
-                return None
+                raise FecFileMissing("DOWNLOAD_FAILED", f"{zip_url}: {exc}") from exc
+            log_warning(f"FEC download failed ({cfg.zip_name}), using the copy already on disk: {exc}")
 
         txt_name = self._main_txt_in_zip(zip_path)
         if not txt_name:
-            return None
+            raise FecFileMissing("NO_DATA_FILE_IN_ZIP", str(zip_path))
 
         txt_path = self.data_dir / txt_name
         if txt_path.exists():
             return txt_path
 
         log_info(f"Extracting {txt_name} from {cfg.zip_name}")
-        subprocess.run(
+        proc = subprocess.run(
             ["unzip", "-o", "-qq", str(zip_path), txt_name, "-d", str(self.data_dir)],
-            check=True,
+            capture_output=True,
+            text=True,
+            check=False,
         )
-        return txt_path if txt_path.exists() else None
+        if proc.returncode != 0 or not txt_path.exists():
+            raise FecFileMissing("UNZIP_FAILED", f"{zip_path}: {proc.stderr.strip()[:300]}")
+        return txt_path
 
     def _main_txt_in_zip(self, zip_path: Path) -> Optional[str]:
         if not zip_path.exists():
@@ -181,7 +241,10 @@ class FECProcessor:
         if fixed_path.exists() and marker.exists():
             try:
                 meta = json.loads(marker.read_text(encoding="utf-8"))
-                if meta.get("source_mtime") == src_mtime and meta.get("expected_fields") == expected_fields:
+                # A fixed file written without a header line reads its first row as the
+                # column names, so a change of header has to rebuild it.
+                if (meta.get("source_mtime") == src_mtime and meta.get("expected_fields") == expected_fields
+                        and meta.get("header") == header):
                     return fixed_path
             except (json.JSONDecodeError, OSError):
                 pass
@@ -220,7 +283,7 @@ class FECProcessor:
                 out.write(current + "\n")
 
         marker.write_text(
-            json.dumps({"source_mtime": src_mtime, "expected_fields": expected_fields}),
+            json.dumps({"source_mtime": src_mtime, "expected_fields": expected_fields, "header": header}),
             encoding="utf-8",
         )
         return fixed_path

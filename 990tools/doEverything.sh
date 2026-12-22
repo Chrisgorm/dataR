@@ -60,4 +60,5 @@ cp "$FINAL_DIR/political_contributions_latest.tsv" "$BROWSE/" 2>/dev/null || tru
 echo "== Splitting TSVs for the web interface"
 (cd "$BROWSE" && rm -rf tsv_chunks && "$TOOLS/split_tsvs.sh")
 
+"$PYTHON" run_summary.py irs990.duckdb
 echo "Processing complete. Files are in $FINAL_DIR and $BROWSE"
